@@ -1,3 +1,10 @@
+## [9.2.0](https://github.com/greenroom-robotics/mise/compare/mise@9.1.1...mise@9.2.0) (2026-12-01)
+
+
+### Features
+
+* **ci-test:** add concurrency input for sequential mode ([2aa9e73](https://github.com/greenroom-robotics/mise/commit/2aa9e7397d1486816a756331fa6b60cb7abbe71d))
+
 ## [9.1.1](https://github.com/greenroom-robotics/mise/compare/mise@9.1.0...mise@9.1.1) (2026-12-01)
 
 
