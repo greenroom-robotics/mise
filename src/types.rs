@@ -516,6 +516,50 @@ impl Serialize for GithubRepoUrl {
 // Channels
 // ---------------------------------------------------------------------------
 
+/// The name of a published conda channel.
+///
+/// Each channel is one Azure blob container, so the name follows the container
+/// naming rules: 3 to 63 lowercase ASCII letters, digits and `-`, starting and
+/// ending with a letter or digit, with no `--`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Channel(String);
+
+impl Channel {
+    pub fn new(s: impl Into<String>) -> color_eyre::eyre::Result<Self> {
+        let s = s.into();
+        let alnum = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        let ok = (3..=63).contains(&s.len())
+            && s.chars().all(|c| alnum(c) || c == '-')
+            && s.starts_with(alnum)
+            && s.ends_with(alnum)
+            && !s.contains("--");
+        color_eyre::eyre::ensure!(
+            ok,
+            "not a channel name: {s:?} (expected 3-63 lowercase letters, digits or \
+             single `-`, starting and ending with a letter or digit)"
+        );
+        Ok(Self(s))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Channel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for Channel {
+    type Err = color_eyre::eyre::Report;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::new(s)
+    }
+}
+
 /// A conda channel that is a directory on this machine, rendered as a
 /// `file://` URL.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

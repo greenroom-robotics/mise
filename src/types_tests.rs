@@ -231,3 +231,32 @@ fn local_channel_is_an_empty_absolute_file_url() {
     assert_eq!(ch.to_string(), format!("file://{}/", abs.display()));
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 }
+
+#[test]
+fn channel_accepts_container_names() {
+    for name in ["tools", "gama-variant-x", "abc", &"a".repeat(63)] {
+        assert_eq!(name.parse::<Channel>().unwrap().as_str(), name);
+    }
+}
+
+#[test]
+fn channel_rejects_non_container_names() {
+    for name in [
+        "",
+        "ab",
+        "Tools",
+        "-x",
+        "x-",
+        "-abc",
+        "abc-",
+        "a--b",
+        "{variant}",
+        "x/y",
+        &"a".repeat(64),
+    ] {
+        assert!(
+            name.parse::<Channel>().is_err(),
+            "{name:?} should be rejected"
+        );
+    }
+}
