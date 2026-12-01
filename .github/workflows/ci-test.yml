@@ -6,9 +6,10 @@
 # Single-package repos don't need this; they keep using the actions/test
 # composite directly. This wrapper just discovers packages → matrix → composite.
 #
-# `sequential: true` flips the trade: all selected packages run in order on ONE
-# runner — setup once, rattler cache shared across packages — with a
-# per-package pass/fail summary at the end instead of fail-fast.
+# `sequential: true` flips the trade: all selected packages run on ONE runner,
+# `concurrency` at a time (default 1) — setup once, rattler cache shared across
+# packages — with a per-package pass/fail summary at the end instead of
+# fail-fast.
 #
 # Usage (in a consumer repo's .github/workflows/test.yml):
 #
@@ -108,10 +109,15 @@ on:
         type: number
         default: 60
       sequential:
-        description: Run every selected package sequentially on a single runner instead of one matrix leg per package. Setup happens once and the rattler cache is shared across packages, at the cost of no parallelism. Failures don't stop the run — a per-package summary is written at the end.
+        description: Run every selected package on a single runner instead of one matrix leg per package. Setup happens once and the rattler cache is shared across packages, at the cost of no parallelism unless `concurrency` is raised. Failures don't stop the run — a per-package summary is written at the end.
         required: false
         type: boolean
         default: false
+      concurrency:
+        description: 'With `sequential`, how many packages run at once on its runner (ignored otherwise). The default 1 runs them one at a time. Meant for build-only/install work: real tests (ROS/DDS, colcon) running side by side can contend for ports, CPU and RAM.'
+        required: false
+        type: number
+        default: 1
       host-setup:
         description: 'Optional bash run on the host runner before each package test (e.g. load a kernel module, bring up a vcan interface, add udev rules). Runs once per matrix leg since each leg is a fresh runner. Empty default is a no-op.'
         required: false
@@ -333,11 +339,11 @@ jobs:
           build-only: ${{ inputs.build-only }}
           mask-channels: ${{ inputs.mask-channels }}
 
-  # Sequential counterpart to `test`: one runner, packages in order. Setup runs
-  # once (App token, Azure OIDC, pixi, mise) and the rattler cache carries from
-  # package to package — the win over the matrix for wide fanouts whose legs
-  # each repeat an expensive setup. Not fail-fast: every package runs, then a
-  # per-package summary decides the job result.
+  # Sequential counterpart to `test`: one runner, `concurrency` packages at a
+  # time. Setup runs once (App token, Azure OIDC, pixi, mise) and the rattler
+  # cache carries from package to package — the win over the matrix for wide
+  # fanouts whose legs each repeat an expensive setup. Not fail-fast: every
+  # package runs, then a per-package summary decides the job result.
   test_sequential:
     needs: discover
     if: ${{ inputs.sequential && needs.discover.outputs.packages != '[]' }}
@@ -402,45 +408,136 @@ jobs:
           JOBS: ${{ inputs.jobs }}
           LOCKED: ${{ inputs.locked }}
           BUILD_ONLY: ${{ inputs.build-only }}
+          CONCURRENCY: ${{ inputs.concurrency }}
         run: |
           python3 - <<'EOF'
-          import json, os, subprocess, sys, time
+          import json, os, shutil, subprocess, sys, threading, time
+          from concurrent.futures import ThreadPoolExecutor
+          from dataclasses import dataclass
+          from functools import partial
+          from typing import NoReturn
 
-          common = ["--report-dir", os.environ["REPORT_DIR"]]
-          if os.environ["LOCKED"] == "false":
-              common.append("--no-locked")
-          if os.environ["BUILD_ONLY"] == "true":
-              common.append("--build-only")
-          for job in filter(None, os.environ["JOBS"].splitlines()):
-              common += ["--job", job]
+          @dataclass(frozen=True)
+          class Package:
+              name: str
+              dir: str
 
-          rows, failures = [], []
-          for pkg in json.loads(os.environ["PACKAGES"]):
-              print(f"::group::mise ci test: {pkg['name']}", flush=True)
-              start = time.monotonic()
-              rc = subprocess.run(
-                  ["pixi", "run", "--manifest-path", os.environ["MISE_MANIFEST"],
-                   "mise", "ci", "test",
-                   "--package", pkg["name"], "--package-dir", pkg["dir"], *common]
-              ).returncode
-              elapsed = int(time.monotonic() - start)
-              result = "pass" if rc == 0 else "fail"
-              if rc != 0:
-                  failures.append(pkg["name"])
-              duration = f"{elapsed // 60}m{elapsed % 60:02d}s"
-              rows.append(f"| {pkg['name']} | {result} | {duration} |")
-              print("::endgroup::", flush=True)
-              print(f"{pkg['name']}: {result} ({duration})", flush=True)
+          @dataclass(frozen=True)
+          class Outcome:
+              package: Package
+              passed: bool
+              seconds: int
+              log: str
 
-          table = "\n".join(["## mise ci test (sequential)", "",
-                             "| package | result | duration |",
-                             "| --- | --- | --- |", *rows])
-          print(table)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write(table + "\n")
-          if failures:
-              print(f"::error::failed packages: {' '.join(failures)}")
+              @property
+              def result(self) -> str:
+                  return "pass" if self.passed else "fail"
+
+              @property
+              def duration(self) -> str:
+                  return f"{self.seconds // 60}m{self.seconds % 60:02d}s"
+
+          @dataclass(frozen=True)
+          class CiTest:
+              mise: str
+              env: dict[str, str]
+              flags: tuple[str, ...]
+
+              def command(self, pkg: Package) -> list[str]:
+                  return [self.mise, "ci", "test",
+                          "--package", pkg.name, "--package-dir", pkg.dir, *self.flags]
+
+          STDOUT = threading.Lock()
+
+          def emit(text: str) -> None:
+              with STDOUT:
+                  sys.stdout.write(text + "\n")
+                  sys.stdout.flush()
+
+          def fail(message: str) -> NoReturn:
+              emit(f"::error::{message}")
               sys.exit(1)
+
+          def parse_packages(raw: str) -> list[Package]:
+              return [Package(p["name"], p["dir"]) for p in json.loads(raw)]
+
+          def parse_concurrency(raw: str) -> int:
+              if not raw.isdigit() or int(raw) < 1:
+                  fail(f"concurrency must be a whole number >= 1, got {raw!r}")
+              return int(raw)
+
+          def ci_test_flags() -> tuple[str, ...]:
+              flags = ["--report-dir", os.environ["REPORT_DIR"]]
+              if os.environ["LOCKED"] == "false":
+                  flags.append("--no-locked")
+              if os.environ["BUILD_ONLY"] == "true":
+                  flags.append("--build-only")
+              for job in filter(None, os.environ["JOBS"].splitlines()):
+                  flags += ["--job", job]
+              return tuple(flags)
+
+          def mise_environment() -> dict[str, str]:
+              hook = subprocess.run(
+                  ["pixi", "shell-hook", "--json",
+                   "--manifest-path", os.environ["MISE_MANIFEST"]],
+                  stdout=subprocess.PIPE, text=True, check=True,
+              ).stdout
+              return {**os.environ, **json.loads(hook)["environment_variables"]}
+
+          def load_ci_test() -> CiTest:
+              env = mise_environment()
+              mise = shutil.which("mise", path=env["PATH"])
+              if mise is None:
+                  fail(f"mise not found in the {os.environ['MISE_MANIFEST']} environment")
+              return CiTest(mise, env, ci_test_flags())
+
+          def run_package(ci_test: CiTest, pkg: Package) -> Outcome:
+              emit(f"started: {pkg.name}")
+              start = time.monotonic()
+              proc = subprocess.run(
+                  ci_test.command(pkg), env=ci_test.env,
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                  encoding="utf-8", errors="replace",
+              )
+              return Outcome(pkg, proc.returncode == 0, int(time.monotonic() - start), proc.stdout)
+
+          def print_outcome(outcome: Outcome) -> None:
+              name = outcome.package.name
+              emit("\n".join([f"::group::mise ci test: {name}",
+                              outcome.log.rstrip("\n"),
+                              "::endgroup::",
+                              f"{name}: {outcome.result} ({outcome.duration})"]))
+
+          def run_and_print(ci_test: CiTest, pkg: Package) -> Outcome:
+              outcome = run_package(ci_test, pkg)
+              print_outcome(outcome)
+              return outcome
+
+          def run_all(ci_test: CiTest, packages: list[Package], concurrency: int) -> list[Outcome]:
+              with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                  return list(pool.map(partial(run_and_print, ci_test), packages))
+
+          def summary_table(outcomes: list[Outcome]) -> str:
+              rows = [f"| {o.package.name} | {o.result} | {o.duration} |" for o in outcomes]
+              return "\n".join(["## mise ci test (sequential)", "",
+                                "| package | result | duration |",
+                                "| --- | --- | --- |", *rows])
+
+          def append_step_summary(text: str) -> None:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write(text + "\n")
+
+          def report(outcomes: list[Outcome]) -> None:
+              table = summary_table(outcomes)
+              emit(table)
+              append_step_summary(table)
+              failures = [o.package.name for o in outcomes if not o.passed]
+              if failures:
+                  fail(f"failed packages: {' '.join(failures)}")
+
+          packages = parse_packages(os.environ["PACKAGES"])
+          concurrency = parse_concurrency(os.environ["CONCURRENCY"])
+          report(run_all(load_ci_test(), packages, concurrency))
           EOF
 
       # Reports are namespaced per package under report-dir, so one shared
