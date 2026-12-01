@@ -143,16 +143,8 @@ fn single_package_release_commits_cargo_files_of_a_crate() {
         .assert()
         .success();
 
-    let releaserc: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(src.join(".releaserc")).unwrap()).unwrap();
-    let git = releaserc["plugins"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p[0] == "@semantic-release/git")
-        .unwrap();
     assert_eq!(
-        git[1]["assets"],
+        git_assets(&src),
         serde_json::json!(["CHANGELOG.md", "**/pixi.toml", "Cargo.toml", "Cargo.lock"])
     );
 }
@@ -186,16 +178,8 @@ fn single_package_release_commits_cargo_files_of_source_path_crate() {
         .assert()
         .success();
 
-    let releaserc: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(src.join(".releaserc")).unwrap()).unwrap();
-    let git = releaserc["plugins"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p[0] == "@semantic-release/git")
-        .unwrap();
     assert_eq!(
-        git[1]["assets"],
+        git_assets(&src),
         serde_json::json!([
             "CHANGELOG.md",
             "**/pixi.toml",
@@ -203,4 +187,80 @@ fn single_package_release_commits_cargo_files_of_source_path_crate() {
             "Cargo.lock"
         ])
     );
+}
+
+#[test]
+fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepare_cmd() {
+    let e2e = E2e::new();
+    e2e.respond(Shim::Npx, &[], "");
+    let src = e2e.path().join("source");
+    let pixi = package_pixi_toml(
+        "lighthouse",
+        "\n[package.build.backend]\nname = \"pixi-build-rattler-build\"\nversion = \"*\"\n",
+    );
+    let root_toml = "[workspace]\nmembers = [\"crates/lighthouse\"]\n\n[workspace.package]\nedition = \"2024\"\n";
+    let member_toml = "[package]\nname = \"lighthouse\"\nversion = \"1.0.0\"\n";
+    let lock = "version = 3\n\n[[package]]\nname = \"lighthouse\"\nversion = \"1.0.0\"\n";
+    write_file(&src, "pixi.toml", &pixi);
+    write_file(&src, "Cargo.toml", root_toml);
+    write_file(&src, "crates/lighthouse/Cargo.toml", member_toml);
+    write_file(&src, "Cargo.lock", lock);
+
+    e2e.mise()
+        .current_dir(&src)
+        .args([
+            "ci",
+            "release",
+            "--package-dir",
+            ".",
+            "--changelog",
+            "false",
+            "--extra-git-asset",
+            "crates/lighthouse/Cargo.toml",
+            "--extra-git-asset",
+            "Cargo.lock",
+        ])
+        .assert()
+        .success();
+    assert_eq!(
+        git_assets(&src),
+        serde_json::json!(["**/pixi.toml", "crates/lighthouse/Cargo.toml", "Cargo.lock"])
+    );
+
+    for prepare in [
+        vec!["ci", "bump-pixi", "--version=1.1.0"],
+        vec![
+            "ci",
+            "sync-cargo",
+            "--version=1.1.0",
+            "--cargo-toml=crates/lighthouse/Cargo.toml",
+            "--package=lighthouse",
+        ],
+    ] {
+        e2e.mise()
+            .current_dir(&src)
+            .args(prepare)
+            .assert()
+            .success();
+    }
+    let read = |rel: &str| fs::read_to_string(src.join(rel)).unwrap();
+    assert_eq!(read("pixi.toml"), pixi.replace("1.0.0", "1.1.0"));
+    assert_eq!(read("Cargo.toml"), root_toml);
+    assert_eq!(
+        read("crates/lighthouse/Cargo.toml"),
+        member_toml.replace("1.0.0", "1.1.0")
+    );
+    assert_eq!(read("Cargo.lock"), lock.replace("1.0.0", "1.1.0"));
+}
+
+fn git_assets(src: &std::path::Path) -> serde_json::Value {
+    let releaserc: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(src.join(".releaserc")).unwrap()).unwrap();
+    releaserc["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p[0] == "@semantic-release/git")
+        .unwrap()[1]["assets"]
+        .clone()
 }

@@ -177,9 +177,31 @@ fn non_cargo_dir_is_untouched() {
 }
 
 #[test]
-fn virtual_workspace_manifest_errors_naming_file_and_writes_nothing() {
+fn virtual_workspace_manifest_is_untouched() {
     let tmp = tempfile::tempdir().unwrap();
-    let toml = "[workspace]\nmembers = []\n";
+    let toml =
+        "[workspace]\nmembers = [\"crates/foo\"]\n\n[workspace.package]\nedition = \"2024\"\n";
+    write(tmp.path(), "Cargo.toml", toml);
+    write(tmp.path(), "Cargo.lock", LOCK);
+    assert_eq!(
+        sync_package(tmp.path(), &ver("2.0.0")).unwrap(),
+        Vec::<PathBuf>::new()
+    );
+    assert_eq!(cargo_files(tmp.path()).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap(),
+        toml
+    );
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("Cargo.lock")).unwrap(),
+        LOCK
+    );
+}
+
+#[test]
+fn manifest_without_package_or_workspace_errors_naming_file_and_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let toml = "[dependencies]\nanyhow = \"1\"\n";
     write(tmp.path(), "Cargo.toml", toml);
     write(tmp.path(), "Cargo.lock", LOCK);
     let err = sync_package(tmp.path(), &ver("2.0.0")).unwrap_err();
