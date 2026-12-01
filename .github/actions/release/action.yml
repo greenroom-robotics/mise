@@ -63,6 +63,15 @@ inputs:
       listed here has any existing `lfs: true` removed from its entry.
     required: false
     default: ""
+  channel:
+    description: >-
+      Conda channel to publish the released packages to instead of the
+      default. The recipes PR adds a `<name>-*` rule for each package to the
+      recipes repo's `routing.yaml`. Only pixi-native packages whose artifact
+      is named after `[package].name` can be routed; any other package fails
+      the release.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -122,6 +131,7 @@ runs:
         EXTRA_GIT_ASSETS: ${{ inputs.extra-git-assets }}
         EXTRA_PREPARE_CMD: ${{ inputs.extra-prepare-cmd }}
         LFS_PACKAGES: ${{ inputs.lfs-packages }}
+        CHANNEL: ${{ inputs.channel }}
       run: |
         args=(--package-dir "${{ inputs.package-dir }}"
               --changelog "${{ inputs.changelog }}"
@@ -138,5 +148,8 @@ runs:
         while IFS= read -r name; do
           if [ -n "$name" ]; then args+=(--lfs-package "$name"); fi
         done < <(printf '%s\n' "$LFS_PACKAGES" | tr ',' '\n' | tr -d '[:blank:]')
+        if [ -n "$CHANNEL" ]; then
+          args+=(--channel "$CHANNEL")
+        fi
         pixi run --manifest-path "$MISE_MANIFEST" mise ci release "${args[@]}"
 

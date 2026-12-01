@@ -510,3 +510,86 @@ fn tolerant_sweep_skips_package_with_no_manifest_and_no_recipe() {
         "no release branch expected: {branches}"
     );
 }
+
+const ROUTING_BASE: &str = "\
+# Ordered routing rules; the first match wins.
+rules:
+  - pattern: launch_ext-*
+    channels: [public]
+";
+
+const BACKEND: &str =
+    "\n[package.build.backend]\nname = \"pixi-build-python-gr\"\nversion = \"*\"\n";
+const ROS_BACKEND: &str =
+    "\n[package.build.backend]\nname = \"pixi-build-ros-gr\"\nversion = \"*\"\n";
+
+fn routed_recipes_remote(e2e: &E2e) -> PathBuf {
+    make_recipes_remote(
+        e2e,
+        &[
+            ("pixi_native_packages.yaml", PIXI_NATIVE_BASE),
+            ("routing.yaml", ROUTING_BASE),
+        ],
+    )
+}
+
+#[test]
+fn channel_routes_the_package_in_the_same_release_commit() {
+    let e2e = E2e::new();
+    let remote = routed_recipes_remote(&e2e);
+    let src = source_repo_with(
+        &e2e,
+        "https://github.com/greenroom-robotics/my_tool.git",
+        &package_pixi_toml("my_tool", BACKEND),
+        &[],
+    );
+
+    run_recipes_pr(
+        &e2e,
+        &src,
+        "2.0.0",
+        &["--package-dir", src.to_str().unwrap(), "--channel", "tools"],
+    )
+    .success();
+
+    assert_eq!(
+        remote_file(&e2e, &remote, "release/my_tool", "routing.yaml"),
+        format!("{ROUTING_BASE}  - pattern: my_tool-*\n    channels: [tools]\n")
+    );
+    let committed = e2e.git(
+        &remote,
+        &["show", "--name-only", "--format=", "release/my_tool"],
+    );
+    assert_eq!(
+        committed.lines().collect::<Vec<_>>(),
+        ["pixi_native_packages.yaml", "routing.yaml"]
+    );
+    assert_eq!(gh_subcommands(&e2e), FULL_CREATE_FLOW);
+}
+
+#[test]
+fn channel_refuses_a_ros_package_and_pushes_nothing() {
+    let e2e = E2e::new();
+    let remote = routed_recipes_remote(&e2e);
+    let src = source_repo_with(
+        &e2e,
+        "https://github.com/greenroom-robotics/my_ros_pkg.git",
+        &package_pixi_toml("my_ros_pkg", ROS_BACKEND),
+        &[],
+    );
+
+    run_recipes_pr(
+        &e2e,
+        &src,
+        "2.0.0",
+        &["--package-dir", src.to_str().unwrap(), "--channel", "tools"],
+    )
+    .failure();
+
+    assert_eq!(gh_subcommands(&e2e), ["pr list"]);
+    let branches = e2e.git(&remote, &["branch", "--list"]);
+    assert!(
+        !branches.contains("release/"),
+        "no release branch expected: {branches}"
+    );
+}

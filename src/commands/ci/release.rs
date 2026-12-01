@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::sync_cargo::{cargo_files, sync_package};
 use crate::manifest::Package;
-use crate::types::{PackageName, ReleaseTag, Version};
+use crate::types::{Channel, PackageName, ReleaseTag, Version};
 
 const RECORD_PLUGIN: &str = include_str!("record_release.js");
 
@@ -87,6 +87,10 @@ pub struct Release {
     /// `mise ci recipes-pr --lfs-package`.
     #[arg(long = "lfs-package")]
     pub lfs_packages: Vec<PackageName>,
+    /// Channel to publish the released packages to instead of the default;
+    /// forwarded to `mise ci recipes-pr --channel`.
+    #[arg(long)]
+    pub channel: Option<Channel>,
 }
 
 /// semantic-release tag format, from [`ReleaseTag`] in both modes.
@@ -354,6 +358,9 @@ impl Release {
         );
         for lfs in &self.lfs_packages {
             let _ = write!(cmd, " --lfs-package={lfs}");
+        }
+        if let Some(channel) = &self.channel {
+            let _ = write!(cmd, " --channel={channel}");
         }
         cmd
     }

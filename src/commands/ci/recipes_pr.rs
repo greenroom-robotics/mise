@@ -4,11 +4,14 @@ use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::consts::{ORIGIN, PIXI_TOML, RECIPES_REPO};
+use super::recipes_upsert::{self, ReleaseTarget};
+use super::routing;
+use crate::consts::{ORIGIN, PIXI_TOML, RECIPES_REPO, ROUTING_YAML};
 use crate::gh::{self, PrRef};
 use crate::git;
+use crate::manifest::ArtifactNaming;
 use crate::process;
-use crate::types::{GithubRepoUrl, PackageName, Sha40, Version};
+use crate::types::{Channel, GithubRepoUrl, PackageName, Sha40, Version};
 
 /// Opens/updates a PR on the recipes repo pinning the released version.
 #[derive(Args, Debug)]
@@ -42,12 +45,16 @@ pub struct RecipesPr {
     /// `lfs: true` removed.
     #[arg(long = "lfs-package")]
     pub lfs_packages: Vec<PackageName>,
+    /// Publish the released packages to this channel only: each gets a
+    /// `<name>-*` rule in the recipes repo's `routing.yaml`, in the same PR.
+    /// Only a pixi-native package whose artifact is named `[package].name` can
+    /// be routed; any other package fails the release.
+    #[arg(long)]
+    pub channel: Option<Channel>,
 }
 
 impl RecipesPr {
     pub fn run(self) -> color_eyre::eyre::Result<()> {
-        use crate::commands::ci::recipes_upsert;
-
         if self.ros_distro.is_some() {
             tracing::warn!("--ros-distro is accepted but ignored; remove it from the caller");
         }
@@ -55,8 +62,11 @@ impl RecipesPr {
         let cwd = std::env::current_dir()?;
 
         let mode = release_mode(&self.package_dir, self.package.as_ref())?;
-        let targets: Vec<(PackageName, Option<String>)> = match &mode {
-            ReleaseMode::VendoredByName(name) => vec![(name.clone(), None)],
+        let targets = match &mode {
+            ReleaseMode::VendoredByName(name) => vec![Target {
+                name: name.clone(),
+                manifest: None,
+            }],
             ReleaseMode::Discovered => {
                 discovered_targets(&cwd, &self.package_dir, self.package.as_ref())?
             }
@@ -90,36 +100,13 @@ impl RecipesPr {
         let mut released: BTreeMap<PackageName, String> =
             existing_body.as_deref().map_or_default(body_packages);
         let mut old_refs: Vec<recipes_upsert::OldRef> = Vec::new();
-        for (name, subdir) in &targets {
-            // A vendored-by-name target with no recipe would otherwise fall
-            // through routing to a spurious pixi-native entry.
-            let has_recipe = recipes_upsert::vendored_recipe_path(&recipes_root, name).is_some();
-            match recipe_action(&mode, has_recipe, self.allow_missing_recipe) {
-                RecipeAction::Skip => {
-                    println!("skipping {name}: no monorepo pixi.toml and no vendored recipe");
-                    continue;
-                }
-                RecipeAction::Error => color_eyre::eyre::bail!(
-                    "package {name} has no monorepo pixi.toml and no vendored recipe \
-                     (vendor_recipes/{name}/recipe.yaml or its hyphenated form) in {}",
-                    self.recipes_repo
-                ),
-                RecipeAction::Apply => {}
-            }
-            let target = recipes_upsert::route(
-                &recipes_root,
-                name,
-                &src_url,
-                &self.version,
-                &self.sha,
-                recipes_upsert::PixiEntryOpts {
-                    subdir: subdir.as_deref(),
-                    lfs: self.lfs_packages.contains(name),
-                },
-            )?;
-            changed.insert(target.rel_path());
-            old_refs.extend(recipes_upsert::apply(&recipes_root, &target)?);
-            released.insert(name.clone(), label.clone());
+        for target in &targets {
+            let Some(written) = self.write_target(&mode, &recipes_root, &src_url, target)? else {
+                continue;
+            };
+            changed.extend(written.files);
+            old_refs.extend(written.old_ref);
+            released.insert(target.name.clone(), label.clone());
         }
 
         if changed.is_empty() {
@@ -154,6 +141,143 @@ impl RecipesPr {
         );
 
         publish_pr(pr, pr_open, &title, &body)
+    }
+
+    /// Write one package's release into the recipes clone; `None` when the
+    /// package is skipped.
+    fn write_target(
+        &self,
+        mode: &ReleaseMode,
+        recipes_root: &Path,
+        src_url: &GithubRepoUrl,
+        target: &Target,
+    ) -> color_eyre::eyre::Result<Option<Written>> {
+        if !self.has_recipe_to_write(mode, recipes_root, &target.name)? {
+            return Ok(None);
+        }
+        let release = recipes_upsert::route(
+            recipes_root,
+            &target.name,
+            src_url,
+            &self.version,
+            &self.sha,
+            recipes_upsert::PixiEntryOpts {
+                subdir: target.subdir(),
+                lfs: self.lfs_packages.contains(&target.name),
+            },
+        )?;
+        let mut files = vec![release.rel_path()];
+        if let Some(channel) = &self.channel {
+            files.push(route_to_channel(
+                recipes_root,
+                target,
+                &release,
+                &self.version,
+                channel,
+            )?);
+        }
+        let old_ref = recipes_upsert::apply(recipes_root, &release)?;
+        Ok(Some(Written { files, old_ref }))
+    }
+
+    /// A vendored-by-name target with no recipe would otherwise fall through
+    /// routing to a spurious pixi-native entry, so it is skipped or refused.
+    fn has_recipe_to_write(
+        &self,
+        mode: &ReleaseMode,
+        recipes_root: &Path,
+        name: &PackageName,
+    ) -> color_eyre::eyre::Result<bool> {
+        let has_recipe = recipes_upsert::vendored_recipe_path(recipes_root, name).is_some();
+        match recipe_action(mode, has_recipe, self.allow_missing_recipe) {
+            RecipeAction::Apply => Ok(true),
+            RecipeAction::Skip => {
+                println!("skipping {name}: no monorepo pixi.toml and no vendored recipe");
+                Ok(false)
+            }
+            RecipeAction::Error => color_eyre::eyre::bail!(
+                "package {name} has no monorepo pixi.toml and no vendored recipe \
+                 (vendor_recipes/{name}/recipe.yaml or its hyphenated form) in {}",
+                self.recipes_repo
+            ),
+        }
+    }
+}
+
+/// One package to release.
+struct Target {
+    name: PackageName,
+    /// `None` for a vendored-by-name package, which has no pixi.toml.
+    manifest: Option<TargetManifest>,
+}
+
+/// What a package's pixi.toml decides about its recipes entry.
+struct TargetManifest {
+    /// Folder holding the pixi.toml, relative to the source repo root; `None`
+    /// at the root.
+    subdir: Option<String>,
+    naming: ArtifactNaming,
+}
+
+impl Target {
+    fn subdir(&self) -> Option<&str> {
+        self.manifest.as_ref().and_then(|m| m.subdir.as_deref())
+    }
+
+    fn naming(&self) -> Option<&ArtifactNaming> {
+        self.manifest.as_ref().map(|m| &m.naming)
+    }
+}
+
+/// The recipes-repo files one package's release wrote, and the ref the
+/// package was pinned to before it.
+struct Written {
+    files: Vec<PathBuf>,
+    old_ref: Option<recipes_upsert::OldRef>,
+}
+
+/// Route `target`'s artifacts to `channel` only, returning the file that
+/// holds the rule.
+fn route_to_channel(
+    recipes_root: &Path,
+    target: &Target,
+    release: &ReleaseTarget,
+    version: &Version,
+    channel: &Channel,
+) -> color_eyre::eyre::Result<PathBuf> {
+    ensure_routable(&target.name, release, target.naming())?;
+    routing::route(recipes_root, &target.name, version, channel)?;
+    Ok(PathBuf::from(ROUTING_YAML))
+}
+
+/// A routing rule matches the artifact by `<name>-*`, so only a pixi-native
+/// package whose artifact is named `[package].name` can be routed.
+fn ensure_routable(
+    name: &PackageName,
+    release: &ReleaseTarget,
+    naming: Option<&ArtifactNaming>,
+) -> color_eyre::eyre::Result<()> {
+    match (release, naming) {
+        (ReleaseTarget::PixiNative { .. }, Some(ArtifactNaming::Verbatim)) => Ok(()),
+        (ReleaseTarget::PixiNative { .. }, Some(ArtifactNaming::Derived { backend })) => {
+            color_eyre::eyre::bail!(
+                "cannot route {name} to a channel: its {backend} backend renames the artifact"
+            )
+        }
+        (ReleaseTarget::PixiNative { .. }, Some(ArtifactNaming::NoBackend)) => {
+            color_eyre::eyre::bail!(
+                "cannot route {name} to a channel: its pixi.toml declares no build backend"
+            )
+        }
+        (ReleaseTarget::PixiNative { .. }, None) => color_eyre::eyre::bail!(
+            "cannot route {name} to a channel: it has no pixi.toml to name its artifact"
+        ),
+        (ReleaseTarget::Vendored { .. }, _) => color_eyre::eyre::bail!(
+            "cannot route {name} to a channel: its vendored recipe builds it under its own name"
+        ),
+        (ReleaseTarget::Rosdistro { .. }, _) => color_eyre::eyre::bail!(
+            "cannot route {name} to a channel: rosdistro recipes build it as ros-<distro>-<name>"
+        ),
     }
 }
 
@@ -210,7 +334,7 @@ fn discovered_targets(
     cwd: &Path,
     package_dir: &Path,
     package: Option<&PackageName>,
-) -> color_eyre::eyre::Result<Vec<(PackageName, Option<String>)>> {
+) -> color_eyre::eyre::Result<Vec<Target>> {
     let pkgs = crate::manifest::discover(package_dir, package)?;
     if pkgs.is_empty() {
         color_eyre::eyre::bail!("no packages found under {}", package_dir.display());
@@ -234,7 +358,13 @@ fn discovered_targets(
                 "" | "." => None,
                 s => Some(s.to_string()),
             };
-            (pkg.identity().name, subdir)
+            Target {
+                name: pkg.identity().name,
+                manifest: Some(TargetManifest {
+                    subdir,
+                    naming: pkg.manifest.artifact_naming().clone(),
+                }),
+            }
         })
         .collect())
 }

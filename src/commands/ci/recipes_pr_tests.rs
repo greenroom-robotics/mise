@@ -239,3 +239,53 @@ fn pr_body_includes_diff_link_when_present() {
     assert!(body.contains("compare/v1.0.0...v1.1.0"));
     assert!(!pr_body(None, &pkgs(&[])).contains("Diff since last release"));
 }
+
+fn pixi_native() -> ReleaseTarget {
+    ReleaseTarget::PixiNative {
+        package: pkg("my_tool"),
+        url: GithubRepoUrl::parse("https://github.com/example/my_tool").unwrap(),
+        sha: sha('a'),
+        subdir: None,
+        lfs: false,
+    }
+}
+
+fn routable(release: &ReleaseTarget, naming: Option<&ArtifactNaming>) -> bool {
+    ensure_routable(&pkg("my_tool"), release, naming).is_ok()
+}
+
+#[test]
+fn a_pixi_native_package_named_verbatim_is_routable() {
+    assert!(routable(&pixi_native(), Some(&ArtifactNaming::Verbatim)));
+}
+
+#[test]
+fn a_pixi_native_package_with_a_renamed_or_unknown_artifact_is_not_routable() {
+    let derived = ArtifactNaming::Derived {
+        backend: "pixi-build-ros-gr".to_string(),
+    };
+    assert!(!routable(&pixi_native(), Some(&derived)));
+    assert!(!routable(&pixi_native(), Some(&ArtifactNaming::NoBackend)));
+    assert!(!routable(&pixi_native(), None));
+}
+
+#[test]
+fn vendored_and_rosdistro_releases_are_not_routable() {
+    let version = Version::parse("1.0.0").unwrap();
+    let vendored = ReleaseTarget::Vendored {
+        recipe_rel: PathBuf::from("vendor_recipes/my-tool/recipe.yaml"),
+        version: version.clone(),
+        sha: sha('a'),
+    };
+    let rosdistro = ReleaseTarget::Rosdistro {
+        package: pkg("my_tool"),
+        url: GithubRepoUrl::parse("https://github.com/example/my_tool").unwrap(),
+        tag: crate::types::ReleaseTag::new(&pkg("my_tool"), &version),
+        version,
+        subdir: None,
+    };
+    for release in [vendored, rosdistro] {
+        assert!(!routable(&release, Some(&ArtifactNaming::Verbatim)));
+        assert!(!routable(&release, None));
+    }
+}

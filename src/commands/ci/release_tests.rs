@@ -463,3 +463,20 @@ fn publish_cmd_forwards_each_lfs_package() {
 fn invalid_lfs_package_name_is_rejected() {
     assert!(TestCli::try_parse_from(["x", "--lfs-package=Bad Name"]).is_err());
 }
+
+#[test]
+fn publish_cmd_has_no_channel_flag_by_default() {
+    assert!(!publish_cmd_for(&[]).contains("--channel"));
+}
+
+#[test]
+fn publish_cmd_forwards_the_channel() {
+    let cmd = publish_cmd_for(&["--channel=tools"]);
+    assert!(cmd.ends_with(" --channel=tools"), "{cmd}");
+}
+
+#[test]
+fn invalid_channel_is_rejected() {
+    assert!(TestCli::try_parse_from(["x", "--channel={variant}"]).is_err());
+    assert!(TestCli::try_parse_from(["x", "--channel=Tools"]).is_err());
+}

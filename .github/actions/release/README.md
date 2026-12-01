@@ -49,6 +49,14 @@ jobs:
 
 Set `lfs-packages` (newline- or comma-separated) to mark packages whose recipes entry gets `lfs: true`. Each name is forwarded to `mise ci recipes-pr` as `--lfs-package`. The list is authoritative: a released package that is not listed has any existing `lfs: true` removed.
 
+## Channel routing
+
+Set `channel` to publish the released packages to that conda channel instead of the default. It is forwarded to `mise ci recipes-pr` as `--channel`, which adds a `<name>-*` rule for each package to the recipes repo's `routing.yaml` in the same rolling PR. `mise ci recipes-pr` fails without pushing to the recipes repo when a package cannot be routed safely:
+
+- It is not a pixi-native package, or its build backend renames the artifact (`pixi-build-ros*` publishes `ros-<distro>-<name>`).
+- An earlier rule in `routing.yaml` already matches it.
+- Its rule would also match another package that the recipes repo publishes.
+
 ## Recipes-repo contract
 
 The recipes repo must accept PRs from greenroom-bot. `mise ci recipes-pr` clones the repo using `API_TOKEN_GITHUB`, creates a version-independent branch `release/<source-repo>`, upserts the package's entry in `rosdistro_additional_recipes.yaml`, and opens (or force-pushes onto an existing) PR. The branch name omits the version on purpose: every release of a source repo lands on the same rolling PR, so a newer release always supersedes an older one instead of leaving stale per-version PRs open.

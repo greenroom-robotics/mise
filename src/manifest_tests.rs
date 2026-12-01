@@ -897,3 +897,44 @@ fn package_crate_dir_joins_source_path() {
         None
     );
 }
+
+fn artifact_naming(build: &str) -> ArtifactNaming {
+    let text = format!("[package]\nname = \"tool\"\nversion = \"1.0.0\"\n{build}");
+    PackageManifest::parse(&text)
+        .unwrap()
+        .artifact_naming()
+        .clone()
+}
+
+#[test]
+fn artifact_naming_is_verbatim_for_non_ros_backends() {
+    assert_eq!(
+        artifact_naming(
+            "[package.build.backend]\nname = \"pixi-build-python-gr\"\nversion = \"*\"\n"
+        ),
+        ArtifactNaming::Verbatim
+    );
+    assert_eq!(
+        artifact_naming("[package.build]\nbackend = { name = \"pixi-build-rattler-build\" }\n"),
+        ArtifactNaming::Verbatim
+    );
+}
+
+#[test]
+fn artifact_naming_is_derived_for_ros_backends() {
+    assert_eq!(
+        artifact_naming("[package.build.backend]\nname = \"pixi-build-ros-gr\"\nversion = \"*\"\n"),
+        ArtifactNaming::Derived {
+            backend: "pixi-build-ros-gr".to_string()
+        }
+    );
+}
+
+#[test]
+fn artifact_naming_without_a_backend() {
+    assert_eq!(artifact_naming(""), ArtifactNaming::NoBackend);
+    assert_eq!(
+        artifact_naming("[package.build]\nsource.path = \"tool-cli\"\n"),
+        ArtifactNaming::NoBackend
+    );
+}

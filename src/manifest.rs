@@ -87,6 +87,7 @@ pub enum Manifest {
 pub struct PackageManifest {
     package: PackageSection,
     crate_source: CrateSource,
+    artifact_naming: ArtifactNaming,
     /// Every dependency entry across [`DEP_TABLES`], in that order.
     deps: Vec<Dep>,
 }
@@ -110,6 +111,20 @@ pub enum CrateSource {
     /// `source` without a local `path` (git, url): nothing on disk to bump.
     NonLocal,
 }
+
+/// How the build backend names the conda artifact it publishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtifactNaming {
+    /// The artifact is named `[package].name`.
+    Verbatim,
+    /// The backend derives the name: a ROS backend publishes
+    /// `ros-<distro>-<hyphenated name>`.
+    Derived { backend: String },
+    /// No `[package.build.backend]` is declared.
+    NoBackend,
+}
+
+const ROS_BACKEND_PREFIX: &str = "pixi-build-ros";
 
 /// One entry from a dependency table: the dep *key* — which is the channel
 /// artifact name, not necessarily the sibling's `package.name` — and its
@@ -141,6 +156,7 @@ struct PackageSection {
 #[derive(Debug, Default, Deserialize)]
 struct BuildSection {
     source: Option<SourceSection>,
+    backend: Option<BackendSection>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -148,12 +164,29 @@ struct SourceSection {
     path: Option<PathBuf>,
 }
 
-impl From<BuildSection> for CrateSource {
-    fn from(build: BuildSection) -> Self {
-        match build.source {
+#[derive(Debug, Deserialize)]
+struct BackendSection {
+    name: String,
+}
+
+impl From<Option<SourceSection>> for CrateSource {
+    fn from(source: Option<SourceSection>) -> Self {
+        match source {
             None => Self::PackageDir,
             Some(SourceSection { path: Some(path) }) => Self::Subpath(path),
             Some(SourceSection { path: None }) => Self::NonLocal,
+        }
+    }
+}
+
+impl From<Option<BackendSection>> for ArtifactNaming {
+    fn from(backend: Option<BackendSection>) -> Self {
+        match backend {
+            None => Self::NoBackend,
+            Some(BackendSection { name }) if name.starts_with(ROS_BACKEND_PREFIX) => {
+                Self::Derived { backend: name }
+            }
+            Some(_) => Self::Verbatim,
         }
     }
 }
@@ -167,10 +200,11 @@ impl Manifest {
             None => Self::WorkspaceOnly,
             Some(package) => {
                 let mut package: PackageSection = package.try_into().context("[package]")?;
-                let crate_source = std::mem::take(&mut package.build).into();
+                let BuildSection { source, backend } = std::mem::take(&mut package.build);
                 Self::Package(PackageManifest {
                     package,
-                    crate_source,
+                    crate_source: source.into(),
+                    artifact_naming: backend.into(),
                     deps,
                 })
             }
@@ -328,6 +362,11 @@ impl PackageManifest {
     #[must_use]
     pub const fn crate_source(&self) -> &CrateSource {
         &self.crate_source
+    }
+
+    #[must_use]
+    pub const fn artifact_naming(&self) -> &ArtifactNaming {
+        &self.artifact_naming
     }
 
     /// Every dependency entry, across all of [`DEP_TABLES`].
