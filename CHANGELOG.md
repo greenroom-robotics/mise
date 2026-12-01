@@ -1,3 +1,10 @@
+## [9.1.1](https://github.com/greenroom-robotics/mise/compare/mise@9.1.0...mise@9.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* skip Cargo sync for a virtual workspace Cargo.toml ([#128](https://github.com/greenroom-robotics/mise/issues/128)) ([1dfce92](https://github.com/greenroom-robotics/mise/commit/1dfce92c0a35e06c5488bf31e8d553c9305a0cf1))
+
 ## [9.1.0](https://github.com/greenroom-robotics/mise/compare/mise@9.0.2...mise@9.1.0) (2026-11-25)
 
 
