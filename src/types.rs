@@ -7,6 +7,7 @@
 //! rejection at the file, not at the first use.
 
 use std::borrow::Borrow;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
@@ -596,14 +597,19 @@ impl fmt::Display for LocalChannel {
 // pixi-native manifest
 // ---------------------------------------------------------------------------
 
-/// True if the pixi-native manifest lists an entry named `name`.
+/// Every entry name the pixi-native manifest lists.
 ///
 /// Parsed through [`PixiNativeNames`]: the answer must not fail because some
-/// *other* entry in the file is malformed. The file's own structure still has
+/// *other* field of an entry is malformed. The file's own structure still has
 /// to be valid YAML.
-pub fn pixi_native_has_entry(yaml: &str, name: &PackageName) -> color_eyre::eyre::Result<bool> {
+pub fn pixi_native_names(yaml: &str) -> color_eyre::eyre::Result<BTreeSet<PackageName>> {
     let names: PixiNativeNames = serde_yaml_ng::from_str(yaml)?;
-    Ok(names.packages.iter().any(|p| &p.name == name))
+    Ok(names.packages.into_iter().map(|p| p.name).collect())
+}
+
+/// True if the pixi-native manifest lists an entry named `name`.
+pub fn pixi_native_has_entry(yaml: &str, name: &PackageName) -> color_eyre::eyre::Result<bool> {
+    Ok(pixi_native_names(yaml)?.contains(name))
 }
 
 #[derive(Deserialize)]

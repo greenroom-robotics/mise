@@ -10,9 +10,10 @@
 //!   at indent 0 (`rosdistro_additional_recipes.yaml`,
 //!   `vendor_recipes/*/recipe.yaml`). All three read their answer off the
 //!   single [`section_headers`] walk, so they cannot drift.
-//! * [`item_bounds`] — a `- name: <name>` list item nested under `packages:`
-//!   (`pixi_native_packages.yaml`), whose extent is settled by indentation
-//!   relative to the `-`.
+//! * [`item_bounds`] — a `- <key>: <value>` list item (`- name:` under
+//!   `packages:` in `pixi_native_packages.yaml`, `- pattern:` under `rules:`
+//!   in `routing.yaml`), whose extent is settled by indentation relative to
+//!   the `-`.
 //!
 //! # Where a top-level block ends
 //!
@@ -197,7 +198,7 @@ pub fn field_of<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> 
     })
 }
 
-/// The lines of a file split around one `- name: <name>` list item.
+/// The lines of a file split around one `- <key>: <value>` list item.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ItemBounds<'a> {
     /// Column the `-` sits at; sub-keys sit two columns further in.
@@ -208,12 +209,12 @@ pub struct ItemBounds<'a> {
 }
 
 impl<'a> ItemBounds<'a> {
-    /// Indent of the item's sub-keys (`url:`, `rev:`, …).
+    /// Indent of the item's sub-keys (`url:`, `channels:`, …).
     pub const fn sub_indent(&self) -> usize {
         self.indent.saturating_add(2)
     }
 
-    /// Everything up to and including the `- name:` header line.
+    /// Everything up to and including the item's header line.
     pub const fn through_header(&self) -> &'a [&'a str] {
         self.through_header
     }
@@ -229,16 +230,19 @@ impl<'a> ItemBounds<'a> {
     }
 }
 
-/// Locate the `- name: <name>` item in `lines`.
+/// Locate the item whose header is the first line of `lines` that, with its
+/// indent removed, satisfies `is_header`.
 ///
 /// The item ends at the first following non-blank line indented no further than
 /// the `-` itself; blank lines inside the item do not end it.
-pub fn item_bounds<'a>(lines: &'a [&'a str], name: &str) -> Option<ItemBounds<'a>> {
-    let header_text = format!("- name: {name}");
+pub fn item_bounds<'a>(
+    lines: &'a [&'a str],
+    is_header: impl Fn(&str) -> bool,
+) -> Option<ItemBounds<'a>> {
     let (header, header_line) = lines
         .iter()
         .enumerate()
-        .find(|(_, l)| l.trim_start() == header_text)?;
+        .find(|(_, l)| is_header(l.trim_start()))?;
     let indent = indent_of(header_line);
     let after_header = header.checked_add(1)?;
 

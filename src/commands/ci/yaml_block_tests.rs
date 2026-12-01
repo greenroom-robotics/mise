@@ -183,10 +183,15 @@ packages:
     url: https://example.invalid/beta
 ";
 
+fn named(name: &str) -> impl Fn(&str) -> bool {
+    let header = format!("- name: {name}");
+    move |line| line == header
+}
+
 #[test]
 fn item_bounds_stops_at_the_next_item_and_excludes_the_gap() {
     let lines: Vec<&str> = PIXI_NATIVE.lines().collect();
-    let b = item_bounds(&lines, "alpha").unwrap();
+    let b = item_bounds(&lines, named("alpha")).unwrap();
     assert_eq!(*b.through_header().last().unwrap(), "  - name: alpha");
     assert_eq!(b.indent, 2);
     assert_eq!(b.sub_indent(), 4);
@@ -205,14 +210,12 @@ fn item_bounds_stops_at_the_next_item_and_excludes_the_gap() {
 #[test]
 fn item_bounds_runs_to_eof_for_the_last_item() {
     let lines: Vec<&str> = PIXI_NATIVE.lines().collect();
-    let b = item_bounds(&lines, "beta").unwrap();
+    let b = item_bounds(&lines, named("beta")).unwrap();
     assert_eq!(b.trailing(), Vec::<&str>::new());
 }
 
 #[test]
 fn item_bounds_is_none_for_an_absent_name() {
     let lines: Vec<&str> = PIXI_NATIVE.lines().collect();
-    assert!(item_bounds(&lines, "gamma").is_none());
-    // A prefix of an existing name must not match.
-    assert!(item_bounds(&lines, "alph").is_none());
+    assert!(item_bounds(&lines, named("gamma")).is_none());
 }

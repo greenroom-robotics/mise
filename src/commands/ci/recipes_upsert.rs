@@ -230,7 +230,7 @@ pub(crate) fn mutate_pixi_entry(
         lfs,
     };
 
-    let result = item_bounds(&lines, name.as_str()).map_or_else(
+    let result = pixi_item(&lines, name).map_or_else(
         || appended_pixi_item(&lines, name, &fields),
         |item| updated_pixi_item(&item, &fields),
     );
@@ -241,6 +241,11 @@ pub(crate) fn mutate_pixi_entry(
         result_str.push_str(nl);
     }
     result_str
+}
+
+fn pixi_item<'a>(lines: &'a [&'a str], name: &PackageName) -> Option<ItemBounds<'a>> {
+    let header = format!("- name: {name}");
+    item_bounds(lines, |line| line == header)
 }
 
 struct PixiFields<'a> {
@@ -367,7 +372,9 @@ pub(crate) fn vendored_recipe_path(recipes_root: &Path, package: &PackageName) -
         candidates.push(hyphenated);
     }
     candidates.into_iter().find_map(|name| {
-        let rel = Path::new("vendor_recipes").join(&name).join("recipe.yaml");
+        let rel = Path::new(crate::consts::VENDOR_RECIPES_DIR)
+            .join(&name)
+            .join(crate::consts::RECIPE_YAML);
         recipes_root.join(&rel).exists().then_some(rel)
     })
 }
@@ -566,7 +573,7 @@ pub(crate) fn apply(
 /// entry or field is absent.
 fn pixi_entry_rev(text: &str, name: &PackageName) -> Option<OldRef> {
     let lines: Vec<&str> = text.lines().collect();
-    let item = item_bounds(&lines, name.as_str())?;
+    let item = pixi_item(&lines, name)?;
     item.body().iter().find_map(|l| {
         let t = l.trim_start();
         if let Some(v) = t.strip_prefix("rev:") {

@@ -516,6 +516,20 @@ fn pixi_appends_new_entry_when_absent() {
 }
 
 #[test]
+fn pixi_appends_a_name_that_only_prefixes_an_existing_one() {
+    let out = mutate_pixi_entry(
+        PIXI_FIXTURE,
+        &pkg("alph"),
+        &url("https://github.com/example/alph.git"),
+        &sha("5555555555555555555555555555555555555555"),
+        None,
+        false,
+    );
+    assert!(out.starts_with(PIXI_FIXTURE), "{out}");
+    assert!(out.ends_with("  - name: alph\n    url: https://github.com/example/alph.git\n    rev: 5555555555555555555555555555555555555555\n"), "{out}");
+}
+
+#[test]
 fn pixi_appends_without_subdir() {
     let out = mutate_pixi_entry(
         PIXI_FIXTURE,

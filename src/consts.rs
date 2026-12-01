@@ -26,3 +26,14 @@ pub const PIXI_NATIVE_PACKAGES_YAML: &str = "pixi_native_packages.yaml";
 /// Manifest of extra rosdistro-sourced recipes. Upserted into by
 /// `recipes_upsert`.
 pub const ROSDISTRO_RECIPES_YAML: &str = "rosdistro_additional_recipes.yaml";
+
+/// Ordered glob rules sending each built artifact to its channels. Upserted
+/// into by `routing`.
+pub const ROUTING_YAML: &str = "routing.yaml";
+
+/// Folder of hand-authored recipes: one subfolder per package, each holding a
+/// [`RECIPE_YAML`].
+pub const VENDOR_RECIPES_DIR: &str = "vendor_recipes";
+
+/// Recipe filename inside each [`VENDOR_RECIPES_DIR`] folder.
+pub const RECIPE_YAML: &str = "recipe.yaml";
