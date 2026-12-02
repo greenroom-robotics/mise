@@ -2,7 +2,7 @@
 
 One-liner CI step for pixi-native ROS package repos. Sets up the environment (GitHub App token, Azure login, pixi fork) and runs `mise ci test`.
 
-`mise ci test` runs one or more `<env>:<task>` jobs per package (failing at the end, not fail-fast) and collects each package's JUnit XML from colcon's result locations under `build/` (`build/<pkg>/test_results/`, `build/<pkg>/pytest.xml`, and `*.xml` directly in `build/`) into `report-dir`, namespaced by env so jobs that share a `build/` dir don't overwrite each other's reports. By default it runs a single `default:test` job (the package's `default` pixi environment); pass the `jobs` input to fan out across environments (e.g. a Boost-Asio build variant and a lint env alongside the standard tests). The action then uploads `report-dir` as the `pixi-test-reports` artifact and publishes a rendered test-report check named `Test Report`.
+`mise ci test` runs one or more `<env>:<task>` jobs per package (failing at the end, not fail-fast) and collects each package's JUnit XML from colcon's result locations under `build/` (`build/<pkg>/test_results/`, `build/<pkg>/pytest.xml`, and `*.xml` directly in `build/`) into `report-dir`, namespaced by env so jobs that share a `build/` dir don't overwrite each other's reports. By default it runs a single `default:test` job (the package's `default` pixi environment); pass the `jobs` input to fan out across environments (e.g. a Boost-Asio build variant and a lint env alongside the standard tests). The action then uploads `report-dir` as the `artifact-name` artifact (default `pixi-test-reports`) and publishes a rendered test-report check named `check-name` (default `Test Report`).
 
 If the test task emits no JUnit XML (e.g. `cargo nextest`), report collection and the publish step are skipped silently — the action's success still reflects whether the tests passed.
 
@@ -23,7 +23,21 @@ jobs:
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 ```
 
-That's the whole workflow. Add `package` or `package-dir` inputs to filter or rename defaults, `report-dir` to change where JUnit XML is collected, or `check-name` to rename the rendered report check.
+That's the whole workflow. Add `package` or `package-dir` inputs to filter or rename defaults, `report-dir` to change where JUnit XML is collected, or `artifact-name` and `check-name` to rename the uploaded artifact and the rendered report check.
+
+### Testing a set of packages
+
+To test packages from more than one dir, or to get a pass/fail row per package, list them in `packages` as a JSON array of `{"name", "dir"}` objects. It replaces `package` and `package-dir`:
+
+```yaml
+      - uses: greenroom-robotics/mise/.github/actions/test@v9
+        with:
+          packages: '[{"name": "foo", "dir": "libs"}, {"name": "bar", "dir": "packages"}]'
+          concurrency: 2
+          # ...secrets as above
+```
+
+Each package runs as its own `mise ci test`, and every package runs even when one fails. The step summary gets a per-package result table, and the step fails at the end listing the failed packages. With `concurrency` at 1 (the default) packages run one at a time and each log streams live, so a job killed by its timeout keeps its log. Above 1 they run side by side and each log is printed when that package finishes.
 
 ### Running multiple environments
 

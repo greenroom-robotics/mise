@@ -18,18 +18,30 @@ inputs:
   azure-subscription-id:
     description: AZURE_SUBSCRIPTION_ID for the channel storage account.
     required: true
+  packages:
+    description: 'JSON array of the packages to test, each `{"name": ..., "dir": ...}` with `dir` the package-dir it sits under, e.g. `[{"name": "foo", "dir": "libs"}]`. Each package runs as its own `mise ci test`, all of them run even when one fails, and a per-package summary decides the step. Replaces `package` and `package-dir`, so setting either alongside it is an error. Default "" tests per `package` and `package-dir`.'
+    required: false
+    default: ""
   package:
-    description: Single package to test (default - all packages under package-dir).
+    description: Single package to test (default - all packages under package-dir). Not allowed with `packages`.
     required: false
     default: ""
   package-dir:
-    description: Directory containing per-package pixi workspaces.
+    description: Directory containing per-package pixi workspaces (default `packages`). Not allowed with `packages`.
     required: false
-    default: packages
+    default: ""
+  concurrency:
+    description: 'How many of `packages` run at once. At 1 (the default) they run one at a time and each log streams live; above 1 each package''s log is printed when it finishes.'
+    required: false
+    default: "1"
   report-dir:
     description: Directory to collect JUnit XML test reports into.
     required: false
     default: test-reports
+  artifact-name:
+    description: Name of the uploaded test-reports artifact.
+    required: false
+    default: pixi-test-reports
   check-name:
     description: Name of the rendered test-report check.
     required: false
@@ -71,28 +83,22 @@ runs:
 
     - name: Run mise ci test
       shell: bash
-      run: |
-        args=(--package-dir "${{ inputs.package-dir }}" --report-dir "${{ inputs.report-dir }}")
-        if [ -n "${{ inputs.package }}" ]; then
-          args+=(--package "${{ inputs.package }}")
-        fi
-        if [ "${{ inputs.locked }}" = "false" ]; then
-          args+=(--no-locked)
-        fi
-        if [ "${{ inputs.build-only }}" = "true" ]; then
-          args+=(--build-only)
-        fi
-        # Each non-empty line of `jobs` becomes a --job <env>:<task>.
-        while IFS= read -r job; do
-          [ -n "$job" ] && args+=(--job "$job")
-        done <<< "${{ inputs.jobs }}"
-        pixi run --manifest-path "$MISE_MANIFEST" mise ci test "${args[@]}"
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        PACKAGE: ${{ inputs.package }}
+        PACKAGE_DIR: ${{ inputs.package-dir }}
+        CONCURRENCY: ${{ inputs.concurrency }}
+        REPORT_DIR: ${{ inputs.report-dir }}
+        JOBS: ${{ inputs.jobs }}
+        LOCKED: ${{ inputs.locked }}
+        BUILD_ONLY: ${{ inputs.build-only }}
+      run: python3 -I "$GITHUB_ACTION_PATH/run_tests.py"
 
     - name: Upload test reports
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
-        name: pixi-test-reports
+        name: ${{ inputs.artifact-name }}
         path: ${{ inputs.report-dir }}
         if-no-files-found: ignore
 
