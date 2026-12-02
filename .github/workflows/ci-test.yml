@@ -219,7 +219,6 @@ jobs:
         shell: bash
         env:
           ALL: ${{ steps.all.outputs.all }}
-          DIRS: ${{ steps.all.outputs.dirs }}
           CHANGED: ${{ steps.filter.outputs.changes }}
           FILTER_RAN: ${{ steps.filter.outcome }}
           OUTSIDE: ${{ steps.outside.outputs.other }}
@@ -241,11 +240,6 @@ jobs:
           fi
           # Drop excluded packages from the whole run.
           packages=$(jq -cn --argjson p "$packages" --argjson x "$EXCLUDE_PACKAGES" '$p - $x')
-          # Pair each package name with the package-dir it was discovered
-          # under (package-dir can list more than one dir) so the test leg
-          # can address each package's manifest directly.
-          packages=$(jq -cn --argjson names "$packages" --argjson dirs "$DIRS" \
-            '[$names[] | {name: ., dir: $dirs[.]}]')
           # Group packages into matrix rows: one batch per package, or a single
           # batch holding all of them with `sequential`. An empty set stays [].
           # `name` prefixes every batch name, which the leg, artifact and
@@ -254,7 +248,7 @@ jobs:
             (if $prefix == "" then "" else $prefix + "-" end) as $pre
             | if ($p | length) == 0 then []
               elif $seq then [{name: ($pre + "all"), packages: $p}]
-              else [$p[] | {name: ($pre + .name), packages: [.]}] end')
+              else [$p[] | {name: ($pre + .), packages: [.]}] end')
           echo "batches=$batches" >> "$GITHUB_OUTPUT"
           echo "Batches: $batches"
 
@@ -317,15 +311,17 @@ jobs:
         if: inputs.lfs
         shell: bash
         env:
-          PACKAGES: ${{ toJSON(matrix.batch.packages) }}
+          PACKAGES: ${{ join(matrix.batch.packages, ' ') }}
+          PACKAGE_DIR: ${{ inputs.package-dir }}
           EXTRA: ${{ inputs.lfs-include }}
           IGNORE_CONFIG_EXCLUDE: ${{ inputs.lfs-ignore-config-exclude }}
         run: |
           set -euo pipefail
+          # A package sits under one package-dir; the globs under the others match nothing.
           include=$(python3 - <<'EOF'
-          import json, os
-          globs = [(f"{p['dir']}/" if p["dir"] else "") + f"{p['name']}/**"
-                   for p in json.loads(os.environ["PACKAGES"])]
+          import os
+          globs = [f"{d}/{name}/**" for d in os.environ["PACKAGE_DIR"].split()
+                   for name in os.environ["PACKAGES"].split()]
           extra = os.environ["EXTRA"]
           print(",".join(globs + ([extra] if extra else [])))
           EOF
@@ -356,7 +352,8 @@ jobs:
           azure-client-id: ${{ secrets.azure-client-id }}
           azure-tenant-id: ${{ secrets.azure-tenant-id }}
           azure-subscription-id: ${{ secrets.azure-subscription-id }}
-          packages: ${{ toJSON(matrix.batch.packages) }}
+          package: ${{ join(matrix.batch.packages, ' ') }}
+          package-dir: ${{ inputs.package-dir }}
           concurrency: ${{ inputs.concurrency }}
           jobs: ${{ inputs.jobs }}
           locked: ${{ inputs.locked }}
