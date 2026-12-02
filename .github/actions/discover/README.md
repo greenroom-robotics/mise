@@ -37,10 +37,7 @@ the dir the package itself was found in — it never crosses dirs.
 `dorny/paths-filter` YAML map where each package's filter is its own dir glob
 plus the dir globs of every sibling it TRANSITIVELY path-depends on (via
 `path = "../sibling"` in its `pixi.toml`), so a change to a leaf retriggers
-every consumer whose committed `pixi.lock` transitively pins it. `dirs` is a
-compact JSON object mapping each package name to the single package-dir it
-was found under — useful for a caller (like `ci-test.yml`'s test matrix) that
-needs to address one package's manifest without re-running discovery.
+every consumer whose committed `pixi.lock` transitively pins it.
 
 Requires a full-history checkout beforehand (`fetch-depth: 0`) when the
 caller's workflow diffs against a base ref (e.g. `paths-filter` on a PR).

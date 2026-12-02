@@ -6,10 +6,10 @@
 # Single-package repos don't need this; they keep using the actions/test
 # composite directly. This wrapper just discovers packages → matrix → composite.
 #
-# `sequential: true` flips the trade: all selected packages run on ONE runner,
-# `concurrency` at a time (default 1) — setup once, rattler cache shared across
-# packages — with a per-package pass/fail summary at the end instead of
-# fail-fast.
+# `sequential: true` flips the trade: the matrix gets a single row holding
+# every selected package, so they all run on ONE runner, `concurrency` at a
+# time (default 1) — setup once, rattler cache shared across packages. Every
+# leg ends with a per-package pass/fail summary.
 #
 # Usage (in a consumer repo's .github/workflows/test.yml):
 #
@@ -104,22 +104,27 @@ on:
         type: boolean
         default: false
       timeout-minutes:
-        description: Test job timeout. Bounds a hung test (e.g. a DDS teardown deadlock that no per-test timeout can catch) instead of inheriting GitHub's 360-minute default. Bounds one matrix leg (per package) — or, with `sequential`, the WHOLE sequential run, so raise it accordingly when enabling that mode.
+        description: Test job timeout. Bounds a hung test (e.g. a DDS teardown deadlock that no per-test timeout can catch) instead of inheriting GitHub's 360-minute default. Bounds one matrix leg — one package, or with `sequential` every package in the single leg, so raise it accordingly when enabling that mode.
         required: false
         type: number
         default: 60
       sequential:
-        description: Run every selected package on a single runner instead of one matrix leg per package. Setup happens once and the rattler cache is shared across packages, at the cost of no parallelism unless `concurrency` is raised. Failures don't stop the run — a per-package summary is written at the end.
+        description: Put every selected package in a single matrix leg instead of one leg per package. Setup happens once and the rattler cache is shared across packages, at the cost of no parallelism unless `concurrency` is raised. Failures don't stop the leg — a per-package summary is written at the end.
         required: false
         type: boolean
         default: false
       concurrency:
-        description: 'With `sequential`, how many packages run at once on its runner (ignored otherwise). The default 1 runs them one at a time. Meant for build-only/install work: real tests (ROS/DDS, colcon) running side by side can contend for ports, CPU and RAM.'
+        description: 'How many packages the `sequential` leg runs at once. Only matters with `sequential`: without it each leg holds one package, which always streams its log live. The default 1 runs packages one at a time, streaming each log live; above 1 a leg running several packages prints each log when that package finishes. Meant for build-only/install work: real tests (ROS/DDS, colcon) running side by side can contend for ports, CPU and RAM.'
         required: false
         type: number
         default: 1
       host-setup:
         description: 'Optional bash run on the host runner before each package test (e.g. load a kernel module, bring up a vcan interface, add udev rules). Runs once per matrix leg since each leg is a fresh runner. Empty default is a no-op.'
+        required: false
+        type: string
+        default: ""
+      name:
+        description: 'Prefix for this call''s batch names, and so its leg names, report artifacts and report checks (e.g. `docker` gives `docker-all` with `sequential`). Set it on each call when one workflow calls ci-test more than once, so their artifacts and checks stay distinct. Default "" leaves names unprefixed.'
         required: false
         type: string
         default: ""
@@ -149,7 +154,7 @@ jobs:
       contents: read
       pull-requests: read   # paths-filter reads the PR's changed-file list
     outputs:
-      packages: ${{ steps.assemble.outputs.packages }}
+      batches: ${{ steps.assemble.outputs.batches }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -214,11 +219,12 @@ jobs:
         shell: bash
         env:
           ALL: ${{ steps.all.outputs.all }}
-          DIRS: ${{ steps.all.outputs.dirs }}
           CHANGED: ${{ steps.filter.outputs.changes }}
           FILTER_RAN: ${{ steps.filter.outcome }}
           OUTSIDE: ${{ steps.outside.outputs.other }}
           EXCLUDE_PACKAGES: ${{ inputs.exclude-packages }}
+          SEQUENTIAL: ${{ inputs.sequential }}
+          NAME: ${{ inputs.name }}
         run: |
           set -euo pipefail
           # Use the filtered set only when paths-filter actually ran; otherwise
@@ -234,95 +240,83 @@ jobs:
           fi
           # Drop excluded packages from the whole run.
           packages=$(jq -cn --argjson p "$packages" --argjson x "$EXCLUDE_PACKAGES" '$p - $x')
-          # Pair each package name with the package-dir it was discovered
-          # under (package-dir can list more than one dir) so the test matrix
-          # below can address each package's manifest directly.
-          packages=$(jq -cn --argjson names "$packages" --argjson dirs "$DIRS" \
-            '[$names[] | {name: ., dir: $dirs[.]}]')
-          echo "packages=$packages" >> "$GITHUB_OUTPUT"
-          echo "Packages: $packages"
+          # Group packages into matrix rows: one batch per package, or a single
+          # batch holding all of them with `sequential`. An empty set stays [].
+          # `name` prefixes every batch name, which the leg, artifact and
+          # report check names all derive from.
+          batches=$(jq -cn --argjson p "$packages" --argjson seq "$SEQUENTIAL" --arg prefix "$NAME" '
+            (if $prefix == "" then "" else $prefix + "-" end) as $pre
+            | if ($p | length) == 0 then []
+              elif $seq then [{name: ($pre + "all"), packages: $p}]
+              else [$p[] | {name: ($pre + .), packages: [.]}] end')
+          echo "batches=$batches" >> "$GITHUB_OUTPUT"
+          echo "Batches: $batches"
 
+  # One leg per batch. A batch is one package in matrix mode, or every selected
+  # package with `sequential` — the leg runs them `concurrency` at a time on
+  # one runner, so setup happens once and the rattler cache carries across
+  # packages. Not fail-fast within a batch: every package runs, then a
+  # per-package summary decides the leg result.
   test:
+    name: test (${{ matrix.batch.name }})
     needs: discover
-    if: ${{ !inputs.sequential && needs.discover.outputs.packages != '[]' }}
+    if: ${{ needs.discover.outputs.batches != '[]' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       id-token: write      # Azure OIDC login in setup
-      checks: write        # dorny/test-reporter publishes a check per package
+      checks: write        # dorny/test-reporter publishes a check per batch
     strategy:
-      fail-fast: false     # one package failing must not cancel the others
+      fail-fast: false     # one batch failing must not cancel the others
       matrix:
-        package: ${{ fromJSON(needs.discover.outputs.packages) }}
+        batch: ${{ fromJSON(needs.discover.outputs.batches) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      # checkout's own `submodules:` input authenticates with GITHUB_TOKEN,
-      # which is scoped to the calling repo — a private org submodule 404s.
-      # Mint the GH App installation token (org-wide) and fetch them ourselves.
-      - &generate-submodule-token
-        name: Generate GitHub App token
+      - uses: greenroom-robotics/mise/.github/actions/submodules@v9
         if: inputs.submodules
-        id: submodule-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          client-id: ${{ secrets.gh-app-client-id }}
-          private-key: ${{ secrets.gh-app-private-key }}
-          owner: ${{ github.repository_owner }}
-      - &fetch-submodules
-        name: Fetch submodules
-        if: inputs.submodules
-        shell: bash
-        env:
-          GH_TOKEN: ${{ steps.submodule-token.outputs.token }}
-        run: |
-          set -euo pipefail
-          # Map both remote forms straight to the token URL — git applies
-          # insteadOf once (no chaining), so ssh→https would miss a second rule.
-          # Must be --global: `submodule update` clones in fresh directories
-          # that never read the parent repo's local config.
-          key="url.https://x-access-token:${GH_TOKEN}@github.com/.insteadOf"
-          git config --global "$key" "https://github.com/"
-          git config --global --add "$key" "git@github.com:"
-          git submodule update --init --recursive --depth=1
-          git config --global --unset-all "$key"
+          gh-app-client-id: ${{ secrets.gh-app-client-id }}
+          gh-app-private-key: ${{ secrets.gh-app-private-key }}
 
-      # Checkout leaves LFS pointers alone; pull only the objects this leg can
-      # actually use. `lfs: true` on checkout would drag the repo's ENTIRE LFS
-      # store onto every matrix leg, including legs whose package has no LFS
-      # files at all. Fixtures shared across packages go in `lfs-include`.
-      - name: Fetch LFS objects for ${{ matrix.package.name }}
+      # Checkout leaves LFS pointers alone; pull only the objects this batch's
+      # packages can actually use. `lfs: true` on checkout would drag the
+      # repo's ENTIRE LFS store onto every leg, including legs whose packages
+      # have no LFS files at all. Fixtures shared across packages go in
+      # `lfs-include`. A package sits under one package-dir; the globs under
+      # the others match nothing.
+      - name: List LFS globs for ${{ matrix.batch.name }}
+        id: lfs-globs
         if: inputs.lfs
         shell: bash
         env:
-          PACKAGE: ${{ matrix.package.name }}
-          PACKAGE_DIR: ${{ matrix.package.dir }}
+          PACKAGES: ${{ join(matrix.batch.packages, ' ') }}
+          PACKAGE_DIR: ${{ inputs.package-dir }}
           EXTRA: ${{ inputs.lfs-include }}
-          IGNORE_CONFIG_EXCLUDE: ${{ inputs.lfs-ignore-config-exclude }}
         run: |
           set -euo pipefail
-          include="${PACKAGE_DIR:+$PACKAGE_DIR/}$PACKAGE/**"
-          if [ -n "$EXTRA" ]; then include="$include,$EXTRA"; fi
-          # git-lfs overrides lfs.fetchinclude and lfs.fetchexclude INDEPENDENTLY:
-          # passing only --include leaves a configured fetchexclude in force, so a
-          # repo with `fetchexclude = *` fetches nothing at all. --exclude="" fixes
-          # that, but it also discards a TARGETED fetchexclude, which for a repo with
-          # large committed artefacts is a deliberate cost control worth GBs per leg.
-          # Hence opt-in: never add --exclude="" unconditionally here.
-          if [ "$IGNORE_CONFIG_EXCLUDE" = "true" ]; then
-            echo "git lfs pull --include=$include --exclude="
-            git lfs pull --include="$include" --exclude=""
-          else
-            echo "git lfs pull --include=$include"
-            git lfs pull --include="$include"
-          fi
+          {
+            echo "include<<__EOF__"
+            for dir in $PACKAGE_DIR; do
+              for name in $PACKAGES; do
+                echo "$dir/$name/**"
+              done
+            done
+            echo "$EXTRA"
+            echo "__EOF__"
+          } >> "$GITHUB_OUTPUT"
+      - uses: greenroom-robotics/mise/.github/actions/lfs@v9
+        if: inputs.lfs
+        with:
+          include: ${{ steps.lfs-globs.outputs.include }}
+          ignore-config-exclude: ${{ inputs.lfs-ignore-config-exclude }}
 
-      - &host-setup
-        name: Host setup
+      - name: Host setup
         if: inputs.host-setup != ''
         shell: bash
         run: ${{ inputs.host-setup }}
+
       - uses: greenroom-robotics/mise/.github/actions/test@v9
         with:
           gh-app-client-id: ${{ secrets.gh-app-client-id }}
@@ -330,253 +324,23 @@ jobs:
           azure-client-id: ${{ secrets.azure-client-id }}
           azure-tenant-id: ${{ secrets.azure-tenant-id }}
           azure-subscription-id: ${{ secrets.azure-subscription-id }}
-          package: ${{ matrix.package.name }}
-          package-dir: ${{ matrix.package.dir }}
-          report-dir: ${{ inputs.report-dir }}
-          check-name: 'Test Report (pixi): ${{ matrix.package.name }}'
+          package: ${{ join(matrix.batch.packages, ' ') }}
+          package-dir: ${{ inputs.package-dir }}
+          concurrency: ${{ inputs.concurrency }}
           jobs: ${{ inputs.jobs }}
           locked: ${{ inputs.locked }}
           build-only: ${{ inputs.build-only }}
+          report-dir: ${{ inputs.report-dir }}
+          artifact-name: pixi-test-reports-${{ matrix.batch.name }}
+          check-name: 'Test Report: ${{ matrix.batch.name }}'
           mask-channels: ${{ inputs.mask-channels }}
-
-  # Sequential counterpart to `test`: one runner, `concurrency` packages at a
-  # time. Setup runs once (App token, Azure OIDC, pixi, mise) and the rattler
-  # cache carries from package to package — the win over the matrix for wide
-  # fanouts whose legs each repeat an expensive setup. Not fail-fast: every
-  # package runs, then a per-package summary decides the job result.
-  test_sequential:
-    needs: discover
-    if: ${{ inputs.sequential && needs.discover.outputs.packages != '[]' }}
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: ${{ inputs.timeout-minutes }}
-    permissions:
-      contents: read
-      id-token: write      # Azure OIDC login in setup
-      checks: write        # dorny/test-reporter publishes the combined check
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - *generate-submodule-token
-      - *fetch-submodules
-
-      # One pull covering every selected package's dir (the matrix scopes this
-      # per leg); `lfs-include` extras ride along as usual.
-      - name: Fetch LFS objects for all selected packages
-        if: inputs.lfs
-        shell: bash
-        env:
-          PACKAGES: ${{ needs.discover.outputs.packages }}
-          EXTRA: ${{ inputs.lfs-include }}
-          IGNORE_CONFIG_EXCLUDE: ${{ inputs.lfs-ignore-config-exclude }}
-        run: |
-          set -euo pipefail
-          include=$(python3 - <<'EOF'
-          import json, os
-          globs = [(f"{p['dir']}/" if p["dir"] else "") + f"{p['name']}/**"
-                   for p in json.loads(os.environ["PACKAGES"])]
-          extra = os.environ["EXTRA"]
-          print(",".join(globs + ([extra] if extra else [])))
-          EOF
-          )
-          # See the matrix leg for why --exclude="" is opt-in only.
-          if [ "$IGNORE_CONFIG_EXCLUDE" = "true" ]; then
-            echo "git lfs pull --include=$include --exclude="
-            git lfs pull --include="$include" --exclude=""
-          else
-            echo "git lfs pull --include=$include"
-            git lfs pull --include="$include"
-          fi
-
-      - *host-setup
-
-      - uses: greenroom-robotics/mise/.github/actions/setup@v9
-        with:
-          gh-app-client-id: ${{ secrets.gh-app-client-id }}
-          gh-app-private-key: ${{ secrets.gh-app-private-key }}
-          azure-client-id: ${{ secrets.azure-client-id }}
-          azure-tenant-id: ${{ secrets.azure-tenant-id }}
-          azure-subscription-id: ${{ secrets.azure-subscription-id }}
-          mask-channels: ${{ inputs.mask-channels }}
-
-      # Per-package invocations (not one package-dir sweep) keep the pass/fail
-      # and duration attribution the summary needs.
-      - name: Run mise ci test per package
-        shell: bash
-        env:
-          PACKAGES: ${{ needs.discover.outputs.packages }}
-          REPORT_DIR: ${{ inputs.report-dir }}
-          JOBS: ${{ inputs.jobs }}
-          LOCKED: ${{ inputs.locked }}
-          BUILD_ONLY: ${{ inputs.build-only }}
-          CONCURRENCY: ${{ inputs.concurrency }}
-        run: |
-          python3 - <<'EOF'
-          import json, os, shutil, subprocess, sys, threading, time
-          from concurrent.futures import ThreadPoolExecutor
-          from dataclasses import dataclass
-          from functools import partial
-          from typing import NoReturn
-
-          @dataclass(frozen=True)
-          class Package:
-              name: str
-              dir: str
-
-          @dataclass(frozen=True)
-          class Outcome:
-              package: Package
-              passed: bool
-              seconds: int
-              log: str
-
-              @property
-              def result(self) -> str:
-                  return "pass" if self.passed else "fail"
-
-              @property
-              def duration(self) -> str:
-                  return f"{self.seconds // 60}m{self.seconds % 60:02d}s"
-
-          @dataclass(frozen=True)
-          class CiTest:
-              mise: str
-              env: dict[str, str]
-              flags: tuple[str, ...]
-
-              def command(self, pkg: Package) -> list[str]:
-                  return [self.mise, "ci", "test",
-                          "--package", pkg.name, "--package-dir", pkg.dir, *self.flags]
-
-          STDOUT = threading.Lock()
-
-          def emit(text: str) -> None:
-              with STDOUT:
-                  sys.stdout.write(text + "\n")
-                  sys.stdout.flush()
-
-          def fail(message: str) -> NoReturn:
-              emit(f"::error::{message}")
-              sys.exit(1)
-
-          def parse_packages(raw: str) -> list[Package]:
-              return [Package(p["name"], p["dir"]) for p in json.loads(raw)]
-
-          def parse_concurrency(raw: str) -> int:
-              if not raw.isdigit() or int(raw) < 1:
-                  fail(f"concurrency must be a whole number >= 1, got {raw!r}")
-              return int(raw)
-
-          def ci_test_flags() -> tuple[str, ...]:
-              flags = ["--report-dir", os.environ["REPORT_DIR"]]
-              if os.environ["LOCKED"] == "false":
-                  flags.append("--no-locked")
-              if os.environ["BUILD_ONLY"] == "true":
-                  flags.append("--build-only")
-              for job in filter(None, os.environ["JOBS"].splitlines()):
-                  flags += ["--job", job]
-              return tuple(flags)
-
-          def mise_environment() -> dict[str, str]:
-              hook = subprocess.run(
-                  ["pixi", "shell-hook", "--json",
-                   "--manifest-path", os.environ["MISE_MANIFEST"]],
-                  stdout=subprocess.PIPE, text=True, check=True,
-              ).stdout
-              return {**os.environ, **json.loads(hook)["environment_variables"]}
-
-          def load_ci_test() -> CiTest:
-              env = mise_environment()
-              mise = shutil.which("mise", path=env["PATH"])
-              if mise is None:
-                  fail(f"mise not found in the {os.environ['MISE_MANIFEST']} environment")
-              return CiTest(mise, env, ci_test_flags())
-
-          def run_package(ci_test: CiTest, pkg: Package) -> Outcome:
-              emit(f"started: {pkg.name}")
-              start = time.monotonic()
-              proc = subprocess.run(
-                  ci_test.command(pkg), env=ci_test.env,
-                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                  encoding="utf-8", errors="replace",
-              )
-              return Outcome(pkg, proc.returncode == 0, int(time.monotonic() - start), proc.stdout)
-
-          def print_outcome(outcome: Outcome) -> None:
-              name = outcome.package.name
-              emit("\n".join([f"::group::mise ci test: {name}",
-                              outcome.log.rstrip("\n"),
-                              "::endgroup::",
-                              f"{name}: {outcome.result} ({outcome.duration})"]))
-
-          def run_and_print(ci_test: CiTest, pkg: Package) -> Outcome:
-              outcome = run_package(ci_test, pkg)
-              print_outcome(outcome)
-              return outcome
-
-          def run_all(ci_test: CiTest, packages: list[Package], concurrency: int) -> list[Outcome]:
-              with ThreadPoolExecutor(max_workers=concurrency) as pool:
-                  return list(pool.map(partial(run_and_print, ci_test), packages))
-
-          def summary_table(outcomes: list[Outcome]) -> str:
-              rows = [f"| {o.package.name} | {o.result} | {o.duration} |" for o in outcomes]
-              return "\n".join(["## mise ci test (sequential)", "",
-                                "| package | result | duration |",
-                                "| --- | --- | --- |", *rows])
-
-          def append_step_summary(text: str) -> None:
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                  f.write(text + "\n")
-
-          def report(outcomes: list[Outcome]) -> None:
-              table = summary_table(outcomes)
-              emit(table)
-              append_step_summary(table)
-              failures = [o.package.name for o in outcomes if not o.passed]
-              if failures:
-                  fail(f"failed packages: {' '.join(failures)}")
-
-          packages = parse_packages(os.environ["PACKAGES"])
-          concurrency = parse_concurrency(os.environ["CONCURRENCY"])
-          report(run_all(load_ci_test(), packages, concurrency))
-          EOF
-
-      # Reports are namespaced per package under report-dir, so one shared
-      # dir is safe.
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: pixi-test-reports
-          path: ${{ inputs.report-dir }}
-          if-no-files-found: ignore
-
-      - name: Check for test reports
-        id: reports
-        if: always()
-        shell: bash
-        run: |
-          if [ -d "${{ inputs.report-dir }}" ] && [ -n "$(find "${{ inputs.report-dir }}" -name '*.xml' -print -quit)" ]; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            echo "No JUnit XML under ${{ inputs.report-dir }}; skipping report publish."
-          fi
-
-      - name: Publish test report
-        if: always() && steps.reports.outputs.found == 'true'
-        uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 #v3
-        with:
-          name: Test Report (pixi)
-          path: ${{ inputs.report-dir }}/**/*.xml
-          reporter: java-junit
-          fail-on-error: false
 
   # Single stable status to require in branch protection. Matrix legs have
-  # per-package names that can't be required directly; this collapses them into
+  # per-batch names that can't be required directly; this collapses them into
   # one check that is green only when discovery succeeded and every leg passed.
   # An empty change set (PR touched no package) is a pass, not a failure.
   result:
-    needs: [discover, test, test_sequential]
+    needs: [discover, test]
     if: always()
     runs-on: ${{ inputs.runner }}
     permissions:
@@ -584,21 +348,17 @@ jobs:
     steps:
       - shell: bash
         env:
+          DISCOVER: ${{ needs.discover.result }}
           TEST: ${{ needs.test.result }}
-          TEST_SEQUENTIAL: ${{ needs.test_sequential.result }}
+          BATCHES: ${{ needs.discover.outputs.batches }}
         run: |
-          echo "discover=${{ needs.discover.result }} test=$TEST test_sequential=$TEST_SEQUENTIAL packages=${{ needs.discover.outputs.packages }}"
-          if [ "${{ needs.discover.result }}" != "success" ]; then
+          echo "discover=$DISCOVER test=$TEST batches=$BATCHES"
+          if [ "$DISCOVER" != "success" ]; then
             echo "::error::package discovery failed"; exit 1
           fi
-          if [ "${{ needs.discover.outputs.packages }}" = "[]" ]; then
+          if [ "$BATCHES" = "[]" ]; then
             echo "no packages to test — nothing changed"; exit 0
           fi
-          # Exactly one of the two test jobs runs (per `sequential`); the other
-          # is 'skipped', as both are when the package set is empty — only an
-          # actual failure should fail the gate.
-          for r in "$TEST" "$TEST_SEQUENTIAL"; do
-            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
-              echo "::error::one or more package test jobs did not pass"; exit 1
-            fi
-          done
+          if [ "$TEST" != "success" ]; then
+            echo "::error::one or more package test legs did not pass"; exit 1
+          fi
