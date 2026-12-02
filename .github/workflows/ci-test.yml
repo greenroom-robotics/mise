@@ -114,7 +114,7 @@ on:
         type: boolean
         default: false
       concurrency:
-        description: 'How many of a leg''s packages run at once (only matters with `sequential`, where one leg holds every package). The default 1 runs them one at a time and streams each log live; above 1 each package''s log is printed when it finishes. Meant for build-only/install work: real tests (ROS/DDS, colcon) running side by side can contend for ports, CPU and RAM.'
+        description: 'How many packages the `sequential` leg runs at once. Only matters with `sequential`: without it each leg holds one package, which always streams its log live. The default 1 runs packages one at a time, streaming each log live; above 1 a leg running several packages prints each log when that package finishes. Meant for build-only/install work: real tests (ROS/DDS, colcon) running side by side can contend for ports, CPU and RAM.'
         required: false
         type: number
         default: 1
@@ -478,9 +478,10 @@ jobs:
               return outcome
 
           def run_all(ci_test: CiTest, packages: list[Package], concurrency: int) -> list[Outcome]:
-              if concurrency == 1:
+              workers = min(concurrency, len(packages))
+              if workers <= 1:
                   return [run_streamed(ci_test, pkg) for pkg in packages]
-              with ThreadPoolExecutor(max_workers=concurrency) as pool:
+              with ThreadPoolExecutor(max_workers=workers) as pool:
                   return list(pool.map(partial(run_buffered, ci_test), packages))
 
           def summary_table(outcomes: list[Outcome]) -> str:
