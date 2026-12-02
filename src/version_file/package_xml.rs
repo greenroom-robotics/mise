@@ -1,14 +1,35 @@
-use color_eyre::eyre::{Result, bail, ensure};
+use color_eyre::eyre::{Result, bail, ensure, eyre};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use std::ops::Range;
 
 use crate::types::RosVersion;
 
+const BYTE_ORDER_MARK: &str = "\u{feff}";
+
 /// Replaces the text of `<package><version>`, leaving every other byte as is.
 pub fn bump(package_xml: &str, version: &RosVersion) -> Result<String> {
-    let span = version_text(package_xml)?;
-    super::splice(package_xml, span, &version.to_string())
+    let (bom, xml) = split_byte_order_mark(package_xml);
+    let spelling = version.to_string();
+    let bumped = super::splice(xml, version_text(xml)?, &spelling)?;
+    ensure!(
+        version_of(&bumped)? == spelling,
+        "rewriting <version> to {spelling} produced a different <version>"
+    );
+    Ok(format!("{bom}{bumped}"))
+}
+
+/// The byte order mark, if any, and the document after it. The XML reader
+/// skips the mark, so its byte offsets count from after it.
+fn split_byte_order_mark(package_xml: &str) -> (&str, &str) {
+    package_xml
+        .strip_prefix(BYTE_ORDER_MARK)
+        .map_or(("", package_xml), |xml| (BYTE_ORDER_MARK, xml))
+}
+
+fn version_of(xml: &str) -> Result<&str> {
+    xml.get(version_text(xml)?)
+        .ok_or_else(|| eyre!("<version> does not fall on character boundaries"))
 }
 
 /// The byte range between `<version>` and `</version>` directly under the root

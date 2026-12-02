@@ -313,6 +313,19 @@ fn a_package_xml_beside_pixi_toml_gets_only_its_version_text_replaced() {
 }
 
 #[test]
+fn a_package_xml_with_a_byte_order_mark_keeps_it_and_gets_the_new_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let with_bom = format!("\u{feff}{PACKAGE_XML}");
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "package.xml", &with_bom);
+    bump(&tmp.path().join("pixi.toml"), "2.0.0").unwrap();
+    assert_eq!(
+        read(tmp.path(), "package.xml"),
+        with_bom.replace("<version>1.0.0</version>", "<version>2.0.0</version>")
+    );
+}
+
+#[test]
 fn a_package_xml_drops_the_prerelease() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "pixi.toml", &pixi_toml(""));
