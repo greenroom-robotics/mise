@@ -101,6 +101,34 @@ fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
     assert!(assets.iter().any(|a| a == "Cargo.lock"));
 }
 
+#[test]
+fn this_repos_root_package_commits_its_cargo_files_without_extra_assets() {
+    let pixi = repo_pixi_toml();
+    let cli = TestCli::parse_from(["x", "--package-dir", "."]);
+    let rc = cli
+        .release
+        .releaserc_json(
+            &pixi,
+            &pkg("mise"),
+            &Pass::Release {
+                changelog_committed: false,
+            },
+            AssetBase::WorkingDir,
+        )
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
+    let git = v["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p[0] == "@semantic-release/git")
+        .unwrap();
+    assert_eq!(
+        git[1]["assets"],
+        serde_json::json!(["CHANGELOG.md", "pixi.toml", "Cargo.toml", "Cargo.lock"])
+    );
+}
+
 // Versions and pins are derived from pixi.toml at the tagged rev, so the bump
 // MUST be committed even with --changelog false — otherwise the tag lands on
 // a rev whose manifest still carries the old version.
