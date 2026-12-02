@@ -101,8 +101,8 @@ impl VersionFile {
         match self {
             Self::Pixi(_) | Self::CargoToml(_) => set_package_version(body, version),
             Self::CargoLock { crate_name, .. } => cargo::bump_lock(body, crate_name, version),
-            Self::PyProject(_) => python::bump_pyproject(body, &Pep440Version::from(version)),
-            Self::SetupPy(_) => python::bump_setup_py(body, &Pep440Version::from(version)),
+            Self::PyProject(_) => python::bump_pyproject(body, &Pep440Version::try_from(version)?),
+            Self::SetupPy(_) => python::bump_setup_py(body, &Pep440Version::try_from(version)?),
             Self::PackageXml(_) => package_xml::bump(body, &RosVersion::from(version)),
         }
     }

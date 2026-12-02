@@ -270,39 +270,52 @@ impl Version {
 
 /// A [`Version`] spelled for PEP 440.
 ///
-/// The release part stays as written. A prerelease of `alpha.N`, `beta.N` or
-/// `rc.N` becomes `aN`, `bN` or `rcN`, and any other label becomes `.devN`.
-/// `N` is the last prerelease identifier when it is numeric, otherwise 0.
+/// The release part stays as written. The prerelease must be a bare `label`
+/// or `label.N`: `alpha`, `beta` and `rc` become `a`, `b` and `rc`, any other
+/// label becomes `.dev`, and `N`, or 0 without one, follows. Any other
+/// prerelease has no spelling that keeps it apart from its neighbours.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pep440Version(String);
 
-impl From<&Version> for Pep440Version {
-    fn from(version: &Version) -> Self {
+impl TryFrom<&Version> for Pep440Version {
+    type Error = color_eyre::eyre::Report;
+
+    fn try_from(version: &Version) -> color_eyre::eyre::Result<Self> {
         let release = version
             .text
             .split_once('-')
             .map_or(version.text.as_str(), |(release, _)| release);
-        Self(format!(
-            "{release}{}",
-            pep440_prerelease(&version.parsed.pre)
-        ))
+        let prerelease = pep440_prerelease(&version.parsed.pre)
+            .map_err(|e| e.wrap_err(format!("{version} has no PEP 440 spelling")))?;
+        Ok(Self(format!("{release}{prerelease}")))
     }
 }
 
-fn pep440_prerelease(pre: &semver::Prerelease) -> String {
+fn pep440_prerelease(pre: &semver::Prerelease) -> color_eyre::eyre::Result<String> {
     if pre.is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
-    let identifiers: Vec<&str> = pre.as_str().split('.').collect();
-    let number = identifiers
-        .last()
-        .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
-        .unwrap_or(&"0");
-    match identifiers.first() {
-        Some(&"alpha") => format!("a{number}"),
-        Some(&"beta") => format!("b{number}"),
-        Some(&"rc") => format!("rc{number}"),
-        _ => format!(".dev{number}"),
+    let (label, number) = prerelease_label_and_number(pre)?;
+    Ok(format!("{}{number}", pep440_label(label)))
+}
+
+/// The label and number of a `label` or `label.N` prerelease, the number 0
+/// when absent.
+fn prerelease_label_and_number(pre: &semver::Prerelease) -> color_eyre::eyre::Result<(&str, &str)> {
+    let is_number = |id: &str| id.bytes().all(|b| b.is_ascii_digit());
+    match pre.as_str().split('.').collect::<Vec<_>>().as_slice() {
+        [label] if !is_number(label) => Ok((label, "0")),
+        [label, number] if !is_number(label) && is_number(number) => Ok((label, number)),
+        _ => color_eyre::eyre::bail!("prerelease {pre} is not a label or label.N"),
+    }
+}
+
+fn pep440_label(label: &str) -> &'static str {
+    match label {
+        "alpha" => "a",
+        "beta" => "b",
+        "rc" => "rc",
+        _ => ".dev",
     }
 }
 

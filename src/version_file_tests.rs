@@ -445,6 +445,17 @@ fn a_pyproject_with_a_static_version_is_bumped_in_pep440() {
 }
 
 #[test]
+fn a_prerelease_without_a_pep440_spelling_fails_the_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "pyproject.toml", PYPROJECT);
+    let err = bump(&tmp.path().join("pixi.toml"), "2.0.0-feat-x.2.5").unwrap_err();
+    assert!(format!("{err:#}").contains("pyproject.toml"), "{err:#}");
+    assert_eq!(read(tmp.path(), "pyproject.toml"), PYPROJECT);
+    assert_eq!(read(tmp.path(), "pixi.toml"), pixi_toml(""));
+}
+
+#[test]
 fn a_poetry_version_is_bumped() {
     let tmp = tempfile::tempdir().unwrap();
     let poetry = "[tool.poetry]\nname = \"pkg\"\nversion = \"1.0.0\"\n";

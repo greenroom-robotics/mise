@@ -215,7 +215,9 @@ fn version_range_pin_caps_at_the_next_major() {
 }
 
 fn pep440(text: &str) -> String {
-    Pep440Version::from(&Version::parse(text).unwrap()).to_string()
+    Pep440Version::try_from(&Version::parse(text).unwrap())
+        .unwrap()
+        .to_string()
 }
 
 fn ros(text: &str) -> String {
@@ -239,8 +241,22 @@ fn pep440_maps_semantic_release_prereleases() {
 #[test]
 fn pep440_maps_any_other_prerelease_label_to_dev() {
     assert_eq!(pep440("1.2.3-next.7"), "1.2.3.dev7");
-    assert_eq!(pep440("1.2.3-feat-x.2.5"), "1.2.3.dev5");
+    assert_eq!(pep440("1.2.3-feat-x.2"), "1.2.3.dev2");
     assert_eq!(pep440("1.2.3-next"), "1.2.3.dev0");
+}
+
+#[test]
+fn pep440_refuses_a_prerelease_that_is_not_a_label_or_label_n() {
+    for text in [
+        "1.2.3-feat-x.2.5",
+        "1.2.3-alpha.beta",
+        "1.2.3-alpha.1.2",
+        "1.2.3-4",
+        "1.2.3-4.5",
+    ] {
+        let version = Version::parse(text).unwrap();
+        assert!(Pep440Version::try_from(&version).is_err(), "{text}");
+    }
 }
 
 #[test]
