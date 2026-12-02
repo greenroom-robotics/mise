@@ -239,11 +239,17 @@ fn prepend_changelogs(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Re
 /// Every version file of the package at `pixi`, relative to the working
 /// directory.
 fn version_file_assets(pixi: &Path) -> color_eyre::eyre::Result<Vec<String>> {
-    let cwd = std::env::current_dir().context("reading the working directory")?;
+    let cwd = canonical(Path::new("."))?;
     VersionFiles::resolve(&Package::read(pixi)?)?
         .paths()
-        .map(|path| asset_path(path, &cwd))
+        .map(|path| asset_path(&canonical(path)?, &cwd))
         .collect()
+}
+
+/// `path` with every symlink in it resolved.
+fn canonical(path: &Path) -> color_eyre::eyre::Result<PathBuf> {
+    path.canonicalize()
+        .with_context(|| format!("resolving {}", path.display()))
 }
 
 /// `path` relative to `cwd`, which must hold it: semantic-release commits only

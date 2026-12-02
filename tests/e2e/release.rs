@@ -253,6 +253,27 @@ fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepa
     assert_eq!(read("Cargo.lock"), lock.replace("1.0.0", "1.1.0"));
 }
 
+#[test]
+fn single_package_release_through_a_symlinked_package_dir_commits_its_pixi_toml() {
+    let e2e = E2e::new();
+    e2e.respond(Shim::Npx, &[], "");
+    let src = e2e.path().join("source");
+    write_file(&src, "pixi.toml", &package_pixi_toml("solo", ""));
+    let link = e2e.path().join("link");
+    std::os::unix::fs::symlink(&src, &link).unwrap();
+
+    e2e.mise()
+        .current_dir(&src)
+        .args(["ci", "release", "--package-dir", link.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert_eq!(
+        git_assets(&src),
+        serde_json::json!(["CHANGELOG.md", "pixi.toml"])
+    );
+}
+
 fn git_assets(src: &std::path::Path) -> serde_json::Value {
     let releaserc: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(src.join(".releaserc")).unwrap()).unwrap();
