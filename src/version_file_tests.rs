@@ -445,6 +445,25 @@ fn a_pyproject_with_a_static_version_is_bumped_in_pep440() {
 }
 
 #[test]
+fn a_toml_version_keeps_its_quotes_and_trailing_comment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    let manifest = |name: &str, version: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = '{version}'   # released\n")
+    };
+    let pyproject =
+        |version: &str| format!("[project]\nname = \"pkg\"\nversion = '{version}'   # released\n");
+    write(tmp.path(), "pixi.toml", &manifest("pkg", "1.0.0"));
+    write(tmp.path(), "Cargo.toml", &manifest("foo", "1.0.0"));
+    write(tmp.path(), "pyproject.toml", &pyproject("1.0.0"));
+
+    bump(&pixi, "2.0.0").unwrap();
+    assert_eq!(read(tmp.path(), "pixi.toml"), manifest("pkg", "2.0.0"));
+    assert_eq!(read(tmp.path(), "Cargo.toml"), manifest("foo", "2.0.0"));
+    assert_eq!(read(tmp.path(), "pyproject.toml"), pyproject("2.0.0"));
+}
+
+#[test]
 fn a_prerelease_without_a_pep440_spelling_fails_the_plan() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "pixi.toml", &pixi_toml(""));

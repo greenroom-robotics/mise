@@ -1,5 +1,6 @@
 use color_eyre::eyre::{Result, WrapErr, bail, ensure, eyre};
 
+use crate::manifest::set_string_keeping_format;
 use crate::types::Version;
 
 /// What a Cargo.toml declares.
@@ -50,6 +51,9 @@ pub fn bump_lock(cargo_lock: &str, crate_name: &str, version: &Version) -> Resul
                 && !e.contains_key("source")
         })
         .ok_or_else(|| eyre!("no local [[package]] named {crate_name:?} in Cargo.lock"))?;
-    entry["version"] = toml_edit::value(version.to_string());
+    let slot = entry
+        .get_mut("version")
+        .ok_or_else(|| eyre!("the local [[package]] {crate_name:?} has no version"))?;
+    set_string_keeping_format(slot, &version.to_string())?;
     Ok(doc.to_string())
 }

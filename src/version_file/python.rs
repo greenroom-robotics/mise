@@ -3,6 +3,7 @@ use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use crate::manifest::set_string_keeping_format;
 use crate::types::Pep440Version;
 
 /// The tables of a pyproject.toml that may set a static `version`.
@@ -35,13 +36,15 @@ fn table_at<'d>(doc: &'d toml::Table, path: &[&str]) -> Option<&'d toml::Table> 
         .try_fold(doc, |table, key| table.get(*key)?.as_table())
 }
 
-/// Sets every static `version` in `[project]` and `[tool.poetry]`.
+/// Sets every static `version` in `[project]` and `[tool.poetry]`, keeping
+/// each one's quotes and comment.
 pub fn bump_pyproject(pyproject: &str, version: &Pep440Version) -> Result<String> {
     let mut doc: toml_edit::DocumentMut = pyproject.parse()?;
+    let spelling = version.to_string();
     let mut bumped = false;
     for path in VERSION_TABLES {
         if let Some(slot) = static_version_mut(doc.as_item_mut(), path) {
-            *slot = toml_edit::value(version.to_string());
+            set_string_keeping_format(slot, &spelling)?;
             bumped = true;
         }
     }

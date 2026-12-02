@@ -603,6 +603,15 @@ description = "Test"
     assert!(after.contains(r#"version = "1.2.3""#));
 }
 
+#[test]
+fn set_package_version_keeps_the_quotes_and_comment_of_the_version() {
+    for quoted in [r#""1.0.0""#, "'1.0.0'", r#""""1.0.0""""#, "'''1.0.0'''"] {
+        let before = format!("[package]\nname = \"foo\"\nversion = {quoted}  # released\n");
+        let after = set_package_version(&before, &ver("1.2.3")).unwrap();
+        assert_eq!(after, before.replace("1.0.0", "1.2.3"));
+    }
+}
+
 /// `set_package_version` is shared with `ci sync-cargo`: Cargo.toml has the
 /// same `[package] version` shape, and the lookalike dependency version lines
 /// must not move.

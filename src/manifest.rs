@@ -706,16 +706,52 @@ pub fn discover_test_targets(
 /// `[package]` table or it has no `version` key.
 pub fn set_package_version(toml_text: &str, version: &Version) -> Result<String> {
     let mut doc: toml_edit::DocumentMut = toml_text.parse().context("parsing TOML")?;
-    let package = doc
+    let slot = doc
         .get_mut("package")
-        .ok_or_else(|| color_eyre::eyre::eyre!("no [package] table found"))?
+        .ok_or_else(|| eyre!("no [package] table found"))?
         .as_table_mut()
-        .ok_or_else(|| color_eyre::eyre::eyre!("[package] is not a table"))?;
-    if !package.contains_key("version") {
-        color_eyre::eyre::bail!("no version key in [package] table");
-    }
-    package["version"] = toml_edit::value(version.to_string());
+        .ok_or_else(|| eyre!("[package] is not a table"))?
+        .get_mut("version")
+        .ok_or_else(|| eyre!("no version key in [package] table"))?;
+    set_string_keeping_format(slot, &version.to_string()).context("[package].version")?;
     Ok(doc.to_string())
+}
+
+/// Sets the string at `slot` to `text`, keeping its quotes and the spacing and
+/// comment around it.
+pub fn set_string_keeping_format(slot: &mut toml_edit::Item, text: &str) -> Result<()> {
+    let Some(toml_edit::Value::String(old)) = slot.as_value() else {
+        bail!("not a string");
+    };
+    let mut new = string_quoted_like(old, text)?;
+    *new.decor_mut() = old.decor().clone();
+    *slot = toml_edit::Item::Value(new);
+    Ok(())
+}
+
+const STRING_DELIMITERS: [&str; 4] = [r#"""""#, "'''", "\"", "'"];
+
+fn string_quoted_like(old: &toml_edit::Formatted<String>, text: &str) -> Result<toml_edit::Value> {
+    let delimiter = string_delimiter(old);
+    let new: toml_edit::Value = format!("{delimiter}{text}{delimiter}")
+        .parse()
+        .with_context(|| format!("{text:?} cannot be quoted with {delimiter}"))?;
+    if new.as_str() != Some(text) {
+        bail!("{text:?} cannot be quoted with {delimiter}");
+    }
+    Ok(new)
+}
+
+fn string_delimiter(string: &toml_edit::Formatted<String>) -> &'static str {
+    string
+        .as_repr()
+        .and_then(|repr| repr.as_raw().as_str())
+        .and_then(|raw| {
+            STRING_DELIMITERS
+                .into_iter()
+                .find(|delimiter| raw.starts_with(delimiter))
+        })
+        .unwrap_or("\"")
 }
 
 /// Front-insert channels into `[workspace].channels`, so they win over the
