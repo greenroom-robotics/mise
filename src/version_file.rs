@@ -6,7 +6,6 @@ mod python;
 
 use color_eyre::eyre::{Result, WrapErr, bail, ensure, eyre};
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::OsStr;
 use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -14,6 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::manifest::{Package, normalize, set_package_version};
 use crate::types::{Pep440Version, RosVersion, Version};
 use cargo::CargoManifest;
+use serde::Deserialize;
 
 pub use cargo::bump_lock as bump_cargo_lock;
 
@@ -170,25 +170,23 @@ fn detected(pkg: &Package) -> Result<Vec<VersionFile>> {
 /// Listed paths resolve against the package directory, and each must hold a
 /// version.
 fn listed(pkg: &Package) -> Result<Vec<VersionFile>> {
+    let pkg_dir = FilePath::new(&pkg.manifest_path)?.dir().to_owned();
     let mut files = Vec::new();
-    for rel in pkg.manifest.listed_version_files() {
-        let path = FilePath::new(&pkg.dir.join(rel))?;
-        let found = Kind::of(&path)?.files_at(path.clone())?;
-        ensure!(
-            !found.is_empty(),
-            "{} is in [tool.mise] version-files of {} but is missing or holds no version",
-            path.display(),
-            pkg.manifest_path.display()
-        );
+    for entry in pkg.manifest.listed_version_files() {
+        let found = entry.files_in(&pkg_dir).with_context(|| {
+            format!(
+                "[tool.mise] version-files of {}",
+                pkg.manifest_path.display()
+            )
+        })?;
         files.extend(found);
     }
     Ok(files)
 }
 
-/// A manifest format, named by its file name.
-#[derive(Debug, Clone, Copy)]
+/// A file a [`VersionFiles`] can hold besides the package's own pixi.toml.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Pixi,
     CargoToml,
     PyProject,
     SetupPy,
@@ -196,17 +194,8 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 5] = [
-        Self::Pixi,
-        Self::CargoToml,
-        Self::PyProject,
-        Self::SetupPy,
-        Self::PackageXml,
-    ];
-
     const fn file_name(self) -> &'static str {
         match self {
-            Self::Pixi => crate::consts::PIXI_TOML,
             Self::CargoToml => "Cargo.toml",
             Self::PyProject => "pyproject.toml",
             Self::SetupPy => "setup.py",
@@ -214,18 +203,14 @@ impl Kind {
         }
     }
 
-    fn of(path: &Path) -> Result<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| path.file_name() == Some(OsStr::new(kind.file_name())))
-            .ok_or_else(|| {
-                let known: Vec<&str> = Self::ALL.iter().map(|kind| kind.file_name()).collect();
-                eyre!(
-                    "{} is not a version file this tool can bump; expected one of: {}",
-                    path.display(),
-                    known.join(", ")
-                )
-            })
+    fn of(path: &Path) -> Option<Self> {
+        match path.file_name()?.to_str()? {
+            "Cargo.toml" => Some(Self::CargoToml),
+            "pyproject.toml" => Some(Self::PyProject),
+            "setup.py" => Some(Self::SetupPy),
+            "package.xml" => Some(Self::PackageXml),
+            _ => None,
+        }
     }
 
     /// The version files at `path`; none when it is missing or holds no
@@ -235,12 +220,63 @@ impl Kind {
             return Ok(Vec::new());
         }
         match self {
-            Self::Pixi => Ok(vec![VersionFile::Pixi(path)]),
             Self::CargoToml => crate_files(path),
             Self::PyProject => pyproject_files(path),
             Self::SetupPy => Ok(vec![VersionFile::SetupPy(path)]),
             Self::PackageXml => Ok(vec![VersionFile::PackageXml(path)]),
         }
+    }
+}
+
+/// One `[tool.mise] version-files` entry: a path relative to the package
+/// directory, naming a [`Kind`] of file.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "PathBuf")]
+pub struct ListedVersionFile {
+    path: PathBuf,
+    kind: Kind,
+}
+
+impl TryFrom<PathBuf> for ListedVersionFile {
+    type Error = color_eyre::eyre::Report;
+
+    fn try_from(path: PathBuf) -> Result<Self> {
+        ensure!(
+            path.is_relative(),
+            "{} is absolute; list it relative to the package directory",
+            path.display()
+        );
+        let kind = Kind::of(&path).ok_or_else(|| {
+            eyre!(
+                "{} is not a version file this tool can bump; expected a Cargo.toml, \
+                 pyproject.toml, setup.py or package.xml",
+                path.display()
+            )
+        })?;
+        Ok(Self { path, kind })
+    }
+}
+
+impl ListedVersionFile {
+    /// The version files this entry names, resolved against `pkg_dir`. The
+    /// file must be inside the repository holding `pkg_dir` and hold a
+    /// version.
+    fn files_in(&self, pkg_dir: &Path) -> Result<Vec<VersionFile>> {
+        let path = FilePath::new(&pkg_dir.join(&self.path))?;
+        let root = repo_root(pkg_dir);
+        ensure!(
+            path.starts_with(root),
+            "{} is outside the repository at {}",
+            self.path.display(),
+            root.display()
+        );
+        let found = self.kind.files_at(path)?;
+        ensure!(
+            !found.is_empty(),
+            "{} is missing or holds no version",
+            self.path.display()
+        );
+        Ok(found)
     }
 }
 

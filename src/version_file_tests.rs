@@ -25,7 +25,7 @@ fn pixi_toml(extra: &str) -> String {
 }
 
 fn resolve(pixi_toml: &Path) -> color_eyre::eyre::Result<VersionFiles> {
-    VersionFiles::resolve(&Package::read(pixi_toml).unwrap())
+    VersionFiles::resolve(&Package::read(pixi_toml)?)
 }
 
 fn resolved_paths(pixi_toml: &Path) -> Vec<PathBuf> {
@@ -569,7 +569,7 @@ fn a_file_both_detected_and_listed_resolves_once() {
     write(
         tmp.path(),
         "pixi.toml",
-        &listing(&["./Cargo.toml", "package.xml", "pixi.toml"]),
+        &listing(&["./Cargo.toml", "package.xml"]),
     );
     write(tmp.path(), "Cargo.toml", &package_toml("foo", "1.0.0"));
     write(tmp.path(), "Cargo.lock", LOCK);
@@ -610,6 +610,50 @@ fn a_listed_file_of_unknown_kind_is_an_error_at_resolve() {
         let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
         assert!(format!("{err:#}").contains(name), "{err:#}");
     }
+}
+
+#[test]
+fn a_listed_pixi_toml_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        "pkg/pixi.toml",
+        &listing(&["../other/pixi.toml"]),
+    );
+    write(tmp.path(), "other/pixi.toml", &pixi_toml(""));
+    let err = resolve(&tmp.path().join("pkg/pixi.toml")).unwrap_err();
+    assert!(format!("{err:#}").contains("../other/pixi.toml"), "{err:#}");
+}
+
+#[test]
+fn a_listed_absolute_path_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package_xml = tmp.path().join("package.xml");
+    write(
+        tmp.path(),
+        "pixi.toml",
+        &listing(&[package_xml.to_str().unwrap()]),
+    );
+    write(tmp.path(), "package.xml", PACKAGE_XML);
+    let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
+    assert!(format!("{err:#}").contains("is absolute"), "{err:#}");
+}
+
+#[test]
+fn a_listed_path_outside_the_repository_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "outside/package.xml", PACKAGE_XML);
+    write(tmp.path(), "repo/.git/HEAD", "");
+    write(
+        tmp.path(),
+        "repo/pkg/pixi.toml",
+        &listing(&["../../outside/package.xml"]),
+    );
+    let err = resolve(&tmp.path().join("repo/pkg/pixi.toml")).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("outside the repository"),
+        "{err:#}"
+    );
 }
 
 #[test]

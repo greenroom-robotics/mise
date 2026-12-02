@@ -17,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::consts::PIXI_TOML;
 use crate::types::{LocalChannel, PackageName, SiblingPinStyle, Version};
+use crate::version_file::ListedVersionFile;
 use url::Url;
 
 /// The dependency tables a pixi package can declare, in scan order.
@@ -87,8 +88,8 @@ pub enum Manifest {
 pub struct PackageManifest {
     package: PackageSection,
     crate_source: CrateSource,
-    /// `[tool.mise].version-files`, relative to the manifest's directory.
-    listed_version_files: Vec<PathBuf>,
+    /// `[tool.mise].version-files`.
+    listed_version_files: Vec<ListedVersionFile>,
     /// Every dependency entry across [`DEP_TABLES`], in that order.
     deps: Vec<Dep>,
 }
@@ -136,7 +137,7 @@ struct ManifestRaw {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct MiseTable {
     #[serde(default)]
-    version_files: Vec<PathBuf>,
+    version_files: Vec<ListedVersionFile>,
 }
 
 impl MiseTable {
@@ -355,7 +356,7 @@ impl PackageManifest {
     }
 
     #[must_use]
-    pub fn listed_version_files(&self) -> &[PathBuf] {
+    pub fn listed_version_files(&self) -> &[ListedVersionFile] {
         &self.listed_version_files
     }
 
