@@ -274,7 +274,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: greenroom-robotics/mise/.github/actions/submodules@ci-test-unify
+      - uses: greenroom-robotics/mise/.github/actions/submodules@v9
         if: inputs.submodules
         with:
           gh-app-client-id: ${{ secrets.gh-app-client-id }}
@@ -306,7 +306,7 @@ jobs:
             echo "$EXTRA"
             echo "__EOF__"
           } >> "$GITHUB_OUTPUT"
-      - uses: greenroom-robotics/mise/.github/actions/lfs@ci-test-unify
+      - uses: greenroom-robotics/mise/.github/actions/lfs@v9
         if: inputs.lfs
         with:
           include: ${{ steps.lfs-globs.outputs.include }}
@@ -317,7 +317,7 @@ jobs:
         shell: bash
         run: ${{ inputs.host-setup }}
 
-      - uses: greenroom-robotics/mise/.github/actions/test@ci-test-unify
+      - uses: greenroom-robotics/mise/.github/actions/test@v9
         with:
           gh-app-client-id: ${{ secrets.gh-app-client-id }}
           gh-app-private-key: ${{ secrets.gh-app-private-key }}
