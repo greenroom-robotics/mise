@@ -16,8 +16,6 @@ use cargo::{CargoManifest, CrateName};
 use python::PyProjectVersion;
 use serde::Deserialize;
 
-pub use cargo::bump_lock_of_named_crate as bump_cargo_lock;
-
 /// A file's absolute, lexically normalized path: one spelling per file, however
 /// it was reached.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
