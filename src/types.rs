@@ -253,6 +253,13 @@ impl Version {
         self.parsed.major
     }
 
+    /// The release part as written, without any prerelease.
+    fn release_text(&self) -> &str {
+        self.text
+            .split_once('-')
+            .map_or(self.text.as_str(), |(release, _)| release)
+    }
+
     /// The derived sibling pin `>=<self>,<<major+1>`: floor at this exact
     /// version, cap at the next major. Prerelease floors are fine —
     /// `>=1.24.0-alpha.2,<2` admits the prerelease and everything after it.
@@ -281,13 +288,9 @@ impl TryFrom<&Version> for Pep440Version {
     type Error = color_eyre::eyre::Report;
 
     fn try_from(version: &Version) -> color_eyre::eyre::Result<Self> {
-        let release = version
-            .text
-            .split_once('-')
-            .map_or(version.text.as_str(), |(release, _)| release);
         let prerelease = pep440_prerelease(&version.parsed.pre)
             .map_err(|e| e.wrap_err(format!("{version} has no PEP 440 spelling")))?;
-        Ok(Self(format!("{release}{prerelease}")))
+        Ok(Self(format!("{}{prerelease}", version.release_text())))
     }
 }
 

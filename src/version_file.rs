@@ -156,9 +156,12 @@ impl VersionFiles {
     /// statically versioned pyproject.toml beside the pixi.toml, and every
     /// file its `[tool.mise] version-files` lists.
     pub fn resolve(pkg: &Package) -> Result<Self> {
-        let mut files = Self(vec![VersionFile::Pixi(FilePath::new(&pkg.manifest_path)?)]);
-        files.extend(detected(pkg)?);
-        files.extend(listed(pkg)?);
+        let pixi = FilePath::new(&pkg.manifest_path)?;
+        let detected = detected(pkg)?;
+        let listed = listed(pkg, pixi.dir())?;
+        let mut files = Self(vec![VersionFile::Pixi(pixi)]);
+        files.extend(detected);
+        files.extend(listed);
         Ok(files)
     }
 
@@ -184,7 +187,7 @@ impl VersionFiles {
 fn detected(pkg: &Package) -> Result<Vec<VersionFile>> {
     let mut files = Vec::new();
     for (kind, path) in detectable(pkg) {
-        files.extend(kind.files_at(FilePath::new(&path)?)?.into_detected());
+        files.extend(kind.detected_at(&path)?);
     }
     Ok(files)
 }
@@ -200,19 +203,18 @@ fn detectable(pkg: &Package) -> impl Iterator<Item = (Kind, PathBuf)> {
         .map(|(kind, dir)| (kind, dir.join(kind.file_name())))
 }
 
-/// Listed paths resolve against the package directory, and each must hold a
+/// The files `pkg` lists, resolved against `pkg_dir`; each must hold a
 /// version.
-fn listed(pkg: &Package) -> Result<Vec<VersionFile>> {
-    let pkg_dir = FilePath::new(&pkg.manifest_path)?.dir().to_owned();
+fn listed(pkg: &Package, pkg_dir: &Path) -> Result<Vec<VersionFile>> {
+    let context = || {
+        format!(
+            "[tool.mise] version-files of {}",
+            pkg.manifest_path.display()
+        )
+    };
     let mut files = Vec::new();
     for entry in pkg.manifest.listed_version_files() {
-        let found = entry.files_in(&pkg_dir).with_context(|| {
-            format!(
-                "[tool.mise] version-files of {}",
-                pkg.manifest_path.display()
-            )
-        })?;
-        files.extend(found);
+        files.extend(entry.files_in(pkg_dir).with_context(context)?);
     }
     Ok(files)
 }
@@ -246,6 +248,11 @@ impl Kind {
         }
     }
 
+    /// The version files at `path`; none when it is missing or unversioned.
+    fn detected_at(self, path: &Path) -> Result<Vec<VersionFile>> {
+        Ok(self.files_at(FilePath::new(path)?)?.into_detected())
+    }
+
     /// What `path` holds, read as this kind of file.
     fn files_at(self, path: FilePath) -> Result<Found> {
         if !path.is_file() {
@@ -253,15 +260,16 @@ impl Kind {
         }
         let body = read(&path)?;
         let context = format!("parsing {}", path.display());
+        self.found_in(path, &body).context(context)
+    }
+
+    fn found_in(self, path: FilePath, body: &str) -> Result<Found> {
         match self {
-            Self::CargoToml => crate_files(path, &body),
-            Self::PyProject => pyproject_files(path, &body),
-            Self::SetupPy => python::only_version_literal(&body)
-                .map(|_| Found::Versioned(vec![VersionFile::SetupPy(path)])),
-            Self::PackageXml => package_xml::version_text(&body)
-                .map(|_| Found::Versioned(vec![VersionFile::PackageXml(path)])),
+            Self::CargoToml => crate_files(path, body),
+            Self::PyProject => pyproject_files(path, body),
+            Self::SetupPy => setup_py_files(path, body),
+            Self::PackageXml => package_xml_files(path, body),
         }
-        .context(context)
     }
 }
 
@@ -362,6 +370,16 @@ fn crate_and_lock(cargo_toml: FilePath, crate_name: CrateName) -> Vec<VersionFil
         .collect()
 }
 
+fn setup_py_files(setup_py: FilePath, body: &str) -> Result<Found> {
+    python::only_version_literal(body)?;
+    Ok(Found::Versioned(vec![VersionFile::SetupPy(setup_py)]))
+}
+
+fn package_xml_files(package_xml: FilePath, body: &str) -> Result<Found> {
+    package_xml::version_text(body)?;
+    Ok(Found::Versioned(vec![VersionFile::PackageXml(package_xml)]))
+}
+
 fn pyproject_files(pyproject: FilePath, body: &str) -> Result<Found> {
     Ok(if python::has_static_version(body)? {
         Found::Versioned(vec![VersionFile::PyProject(pyproject)])
@@ -402,14 +420,18 @@ impl BumpPlan {
         if self.plans(file, version)? {
             return Ok(());
         }
-        let Bumped { body, spelling } = file.bump(&self.planned_body(file.path())?, version)?;
-        self.bodies.insert(file.path().clone(), body);
+        let bumped = file.bump(&self.planned_body(file.path())?, version)?;
+        self.record(file, version, bumped);
+        Ok(())
+    }
+
+    fn record(&mut self, file: &VersionFile, version: &Version, bumped: Bumped) {
+        self.bodies.insert(file.path().clone(), bumped.body);
         let planned = Planned {
             version: version.clone(),
-            spelling,
+            spelling: bumped.spelling,
         };
         self.versions.insert(file.clone(), planned);
-        Ok(())
     }
 
     /// Whether `file` is already planned at `version`; planned at another
@@ -440,11 +462,7 @@ impl BumpPlan {
     pub fn apply(&self) -> Result<Vec<PathBuf>> {
         self.bodies
             .iter()
-            .map(|(FilePath(path), body)| {
-                std::fs::write(path, body)
-                    .with_context(|| format!("writing {}", path.display()))?;
-                Ok(path.clone())
-            })
+            .map(|(FilePath(path), body)| write(path, body).map(|()| path.clone()))
             .collect()
     }
 }
@@ -459,6 +477,10 @@ fn splice(body: &str, span: Range<usize>, text: &str) -> Result<String> {
 
 fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+fn write(path: &Path, body: &str) -> Result<()> {
+    std::fs::write(path, body).with_context(|| format!("writing {}", path.display()))
 }
 
 #[cfg(test)]
