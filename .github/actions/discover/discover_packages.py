@@ -4,8 +4,8 @@
 # ///
 """Discover per-package pixi workspaces and emit a paths-filter map.
 
-Reads env PACKAGE / PACKAGE_DIR / INCLUDE_WORKSPACES, writes `all`, `map` and
-`dirs` outputs to the file named by GITHUB_OUTPUT. PACKAGE_DIR is one or more
+Reads env PACKAGE / PACKAGE_DIR / INCLUDE_WORKSPACES, writes `all` and `map`
+outputs to the file named by GITHUB_OUTPUT. PACKAGE_DIR is one or more
 directories, whitespace-separated (spaces and/or newlines both work —
 `str.split()` treats either as a separator), so a caller can discover
 packages fanned out across several directories (e.g. `libs\nprojects/foo`)
@@ -16,10 +16,7 @@ given dir (the same name found under two dirs is an error — see
 `discover_dirs`). `map` is a dorny/paths-filter YAML map where each entry's
 filter is its own dir glob plus the dir globs of every dependency it
 TRANSITIVELY path-depends on, so a change to a leaf retriggers every consumer
-whose committed pixi.lock transitively pins it. `dirs` is a compact JSON
-object mapping each name to the single package-dir it was discovered under,
-for callers (like ci-test.yml's test matrix) that need to address a
-manifest's dir without re-running discovery.
+whose committed pixi.lock transitively pins it.
 
 When INCLUDE_WORKSPACES=true, discovery also includes workspace-only
 manifests (`[workspace]`, no `[package]`) that have a committed pixi.lock —
@@ -219,7 +216,6 @@ def main():
     names = sorted(dirs)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"all={json.dumps(names, separators=(',', ':'))}\n")
-        out.write(f"dirs={json.dumps(dirs, separators=(',', ':'))}\n")
         out.write("map<<__EOF__\n")
         out.write(build_map(dirs) + "\n")
         out.write("__EOF__\n")

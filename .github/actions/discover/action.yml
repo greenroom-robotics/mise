@@ -1,5 +1,5 @@
 name: Discover packages
-description: 'Discover per-package pixi workspaces under package-dir and emit `all` (JSON array of package names), `map` (a dorny/paths-filter YAML map keyed by package, each including its transitive path-dep closure) and `dirs` (JSON object mapping each package name to its owning package-dir). Ships its own script so it works from any caller''s checkout, not just this repo''s.'
+description: 'Discover per-package pixi workspaces under package-dir and emit `all` (JSON array of package names) and `map` (a dorny/paths-filter YAML map keyed by package, each including its transitive path-dep closure). Ships its own script so it works from any caller''s checkout, not just this repo''s.'
 author: Greenroom Robotics
 
 inputs:
@@ -31,9 +31,6 @@ outputs:
   map:
     description: dorny/paths-filter YAML map — each package's filter is its own dir glob plus the dir globs of every sibling it transitively path-depends on.
     value: ${{ steps.discover.outputs.map }}
-  dirs:
-    description: Compact JSON object mapping each discovered package name to the single package-dir it was found under.
-    value: ${{ steps.discover.outputs.dirs }}
 
 runs:
   using: composite
