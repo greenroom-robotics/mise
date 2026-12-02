@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: greenroom-robotics/mise/.github/actions/release@v8
+      - uses: greenroom-robotics/mise/.github/actions/release@v9
         with:
           package: ${{ inputs.package }}
           gh-app-client-id: ${{ secrets.GH_APP_CLIENT_ID }}
@@ -44,6 +44,10 @@ jobs:
 4. `yarn install --frozen-lockfile` brings in semantic-release + plugins.
 5. `mise ci release ...` writes a `.releaserc` for each package, then runs semantic-release (or multi-semantic-release for the multi-package case).
 6. semantic-release's `@semantic-release/exec` plugin calls back into `mise ci recipes-pr` to open/update the recipes-repo PR.
+
+## LFS packages
+
+Set `lfs-packages` (newline- or comma-separated) to mark packages whose recipes entry gets `lfs: true`. Each name is forwarded to `mise ci recipes-pr` as `--lfs-package`. The list is authoritative: a released package that is not listed has any existing `lfs: true` removed.
 
 ## Recipes-repo contract
 

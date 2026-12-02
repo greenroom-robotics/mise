@@ -1,3 +1,63 @@
+## [9.2.0](https://github.com/greenroom-robotics/mise/compare/mise@9.1.1...mise@9.2.0) (2026-12-01)
+
+
+### Features
+
+* **ci-test:** add concurrency input for sequential mode ([2aa9e73](https://github.com/greenroom-robotics/mise/commit/2aa9e7397d1486816a756331fa6b60cb7abbe71d))
+
+## [9.1.1](https://github.com/greenroom-robotics/mise/compare/mise@9.1.0...mise@9.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* skip Cargo sync for a virtual workspace Cargo.toml ([#128](https://github.com/greenroom-robotics/mise/issues/128)) ([1dfce92](https://github.com/greenroom-robotics/mise/commit/1dfce92c0a35e06c5488bf31e8d553c9305a0cf1))
+
+## [9.1.0](https://github.com/greenroom-robotics/mise/compare/mise@9.0.2...mise@9.1.0) (2026-11-25)
+
+
+### Features
+
+* forward lfs-packages from the release action to recipes-pr ([#126](https://github.com/greenroom-robotics/mise/issues/126)) ([1db9ef2](https://github.com/greenroom-robotics/mise/commit/1db9ef2a77e260a32b81e1921876270b39fec21d))
+
+## [9.0.2](https://github.com/greenroom-robotics/mise/compare/mise@9.0.1...mise@9.0.2) (2026-11-25)
+
+
+### Bug Fixes
+
+* use pixi 0.84.2 ([1b823b7](https://github.com/greenroom-robotics/mise/commit/1b823b7232027b330d2605de6d9379f258379b8e))
+
+## [9.0.1](https://github.com/greenroom-robotics/mise/compare/mise@9.0.0...mise@9.0.1) (2026-11-24)
+
+
+### Bug Fixes
+
+* move internal actions to new pin ([0fa7d67](https://github.com/greenroom-robotics/mise/commit/0fa7d67cdbb2db6f4ae452d192e0b7888223e938))
+
+## [9.0.0](https://github.com/greenroom-robotics/mise/compare/mise@8.34.1...mise@9.0.0) (2026-11-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* bump pixi to 0.84.1 - breaks locks
+
+### Features
+
+* bump pixi to 0.84.1 - breaks locks ([1a49c75](https://github.com/greenroom-robotics/mise/commit/1a49c7516ab5a7d4b6794ab03ad526588155b694))
+
+## [8.34.1](https://github.com/greenroom-robotics/mise/compare/mise@8.34.0...mise@8.34.1) (2026-11-24)
+
+
+### Bug Fixes
+
+* Revert "feat: bump pixi to 0.84.1 ([#124](https://github.com/greenroom-robotics/mise/issues/124))" ([f93c7d4](https://github.com/greenroom-robotics/mise/commit/f93c7d4bf615cea9e171d98d147cdd18fbc7408c))
+
+## [8.34.0](https://github.com/greenroom-robotics/mise/compare/mise@8.33.0...mise@8.34.0) (2026-11-24)
+
+
+### Features
+
+* bump pixi to 0.84.1 ([#124](https://github.com/greenroom-robotics/mise/issues/124)) ([ef4eff8](https://github.com/greenroom-robotics/mise/commit/ef4eff8810276b0c0d894d011f43bfb7629c7458))
+
 ## [8.33.0](https://github.com/greenroom-robotics/mise/compare/mise@8.32.0...mise@8.33.0) (2026-11-16)
 
 

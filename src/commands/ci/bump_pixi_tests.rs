@@ -163,16 +163,24 @@ fn bumps_subcrate_named_by_source_path() {
 }
 
 #[test]
-fn virtual_workspace_without_source_path_errors_and_writes_nothing() {
+fn virtual_workspace_without_source_path_bumps_only_pixi_toml() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let pixi = pixi_with_build(dir, "");
     std::fs::write(dir.join("Cargo.toml"), WORKSPACE_TOML).unwrap();
-    let err = bump(pixi).unwrap_err();
-    assert!(format!("{err:#}").contains("Cargo.toml"));
+    std::fs::write(dir.join("Cargo.lock"), TOOL_LOCK).unwrap();
+    bump(pixi.clone()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&pixi).unwrap(),
+        manifest("tool", "2.0.0")
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("Cargo.toml")).unwrap(),
         WORKSPACE_TOML
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Cargo.lock")).unwrap(),
+        TOOL_LOCK
     );
 }
 

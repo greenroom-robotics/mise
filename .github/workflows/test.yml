@@ -22,18 +22,17 @@ jobs:
           # since the latest one to know which major is about to ship.
           fetch-depth: 0
 
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --component rustfmt,clippy --profile minimal
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.84.2
+          locked: true
+          environments: dev
+          cache: true
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
-        with:
-          tool: cargo-nextest
-
       - name: Lint
-        # lint auto-fixes; a dirty tree means something needed fixing.
-        run: cargo fmt --all && cargo clippy --all-targets --all-features --fix --allow-dirty --allow-staged -- -D warnings && git diff --exit-code
+        run: pixi run lint-check
 
       - name: Test
-        run: cargo nextest run --locked --color always && cargo test --doc --locked
+        run: pixi run test

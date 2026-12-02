@@ -21,7 +21,7 @@ inputs:
   pixi-version:
     description: Greenroom pixi fork release version (see greenroom-robotics/pixi releases).
     required: false
-    default: "0.83.1"
+    default: "0.84.2"
   skip-pixi:
     description: Skip the pixi install step. For repos whose pixi work happens inside a container build — the App token, Azure login, and git auth still run on the host.
     required: false
@@ -86,7 +86,7 @@ runs:
 
     - name: Install pixi channel grants
       if: inputs.skip-pixi != 'true'
-      uses: greenroom-robotics/mise/.github/actions/pixi-grants@v8
+      uses: greenroom-robotics/mise/.github/actions/pixi-grants@v9
       with:
         gh-token: ${{ steps.app-token.outputs.token }}
         mask-channels: ${{ inputs.mask-channels }}
