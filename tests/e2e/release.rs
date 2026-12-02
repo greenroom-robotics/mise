@@ -78,6 +78,8 @@ fn multi_package_release_synthesizes_workspaces_and_ordering_deps() {
             "\n[package.run-dependencies]\nliba = { path = \"../liba\" }\n",
         ),
     );
+    write_file(&src, "packages/liba/CHANGELOG.md", "");
+    write_file(&src, "packages/nodeb/CHANGELOG.md", "");
     let pkg_dir = src.join("packages");
 
     e2e.mise()
@@ -121,6 +123,15 @@ fn multi_package_release_synthesizes_workspaces_and_ordering_deps() {
         &normalize_path(&rc, &src),
         "release/multi_nodeb.releaserc.json",
     );
+
+    // multi-semantic-release runs each package's semantic-release in that
+    // package's directory, which its git assets are matched against.
+    for dir in ["packages/liba", "packages/nodeb"].map(|rel| src.join(rel)) {
+        for asset in git_assets(&dir).as_array().unwrap() {
+            let path = dir.join(asset.as_str().unwrap());
+            assert!(path.is_file(), "{} is not a file", path.display());
+        }
+    }
 }
 
 #[test]
@@ -145,7 +156,7 @@ fn single_package_release_commits_cargo_files_of_a_crate() {
 
     assert_eq!(
         git_assets(&src),
-        serde_json::json!(["CHANGELOG.md", "**/pixi.toml", "Cargo.toml", "Cargo.lock"])
+        serde_json::json!(["CHANGELOG.md", "pixi.toml", "Cargo.toml", "Cargo.lock"])
     );
 }
 
@@ -182,7 +193,7 @@ fn single_package_release_commits_cargo_files_of_source_path_crate() {
         git_assets(&src),
         serde_json::json!([
             "CHANGELOG.md",
-            "**/pixi.toml",
+            "pixi.toml",
             "tool-cli/Cargo.toml",
             "Cargo.lock"
         ])
@@ -224,7 +235,7 @@ fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepa
         .success();
     assert_eq!(
         git_assets(&src),
-        serde_json::json!(["**/pixi.toml", "crates/lighthouse/Cargo.toml", "Cargo.lock"])
+        serde_json::json!(["pixi.toml", "crates/lighthouse/Cargo.toml", "Cargo.lock"])
     );
 
     for prepare in [
@@ -251,6 +262,27 @@ fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepa
         member_toml.replace("1.0.0", "1.1.0")
     );
     assert_eq!(read("Cargo.lock"), lock.replace("1.0.0", "1.1.0"));
+}
+
+#[test]
+fn single_package_release_through_a_symlinked_package_dir_commits_its_pixi_toml() {
+    let e2e = E2e::new();
+    e2e.respond(Shim::Npx, &[], "");
+    let src = e2e.path().join("source");
+    write_file(&src, "pixi.toml", &package_pixi_toml("solo", ""));
+    let link = e2e.path().join("link");
+    std::os::unix::fs::symlink(&src, &link).unwrap();
+
+    e2e.mise()
+        .current_dir(&src)
+        .args(["ci", "release", "--package-dir", link.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert_eq!(
+        git_assets(&src),
+        serde_json::json!(["CHANGELOG.md", "pixi.toml"])
+    );
 }
 
 fn git_assets(src: &std::path::Path) -> serde_json::Value {

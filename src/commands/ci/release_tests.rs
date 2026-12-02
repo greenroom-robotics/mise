@@ -10,6 +10,11 @@ fn ver(s: &str) -> Version {
     Version::parse(s).unwrap()
 }
 
+/// This crate's own pixi.toml, inside the working directory of its tests.
+fn repo_pixi_toml() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("pixi.toml")
+}
+
 #[derive(Parser, Debug)]
 struct TestCli {
     #[command(flatten)]
@@ -53,10 +58,7 @@ fn multi_package_tag_format_uses_msr_name_placeholder() {
 
 #[test]
 fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
-    let dir = std::env::temp_dir().join("mise-release-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let pixi = dir.join("pixi.toml");
-    std::fs::write(&pixi, "[package]\nname = \"mise\"\nversion = \"1.0.0\"\n").unwrap();
+    let pixi = repo_pixi_toml();
 
     let cli = TestCli::parse_from([
         "x",
@@ -75,6 +77,7 @@ fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -93,9 +96,37 @@ fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
         .find(|p| p[0] == "@semantic-release/git")
         .unwrap();
     let assets = git[1]["assets"].as_array().unwrap();
-    assert!(assets.iter().any(|a| a == "**/pixi.toml"));
+    assert!(assets.iter().any(|a| a == "pixi.toml"));
     assert!(assets.iter().any(|a| a == "Cargo.toml"));
     assert!(assets.iter().any(|a| a == "Cargo.lock"));
+}
+
+#[test]
+fn this_repos_root_package_commits_its_cargo_files_without_extra_assets() {
+    let pixi = repo_pixi_toml();
+    let cli = TestCli::parse_from(["x", "--package-dir", "."]);
+    let rc = cli
+        .release
+        .releaserc_json(
+            &pixi,
+            &pkg("mise"),
+            &Pass::Release {
+                changelog_committed: false,
+            },
+            AssetBase::WorkingDir,
+        )
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
+    let git = v["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p[0] == "@semantic-release/git")
+        .unwrap();
+    assert_eq!(
+        git[1]["assets"],
+        serde_json::json!(["CHANGELOG.md", "pixi.toml", "Cargo.toml", "Cargo.lock"])
+    );
 }
 
 // Versions and pins are derived from pixi.toml at the tagged rev, so the bump
@@ -103,10 +134,7 @@ fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
 // a rev whose manifest still carries the old version.
 #[test]
 fn pixi_toml_is_always_a_release_asset() {
-    let dir = std::env::temp_dir().join("mise-release-asset-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let pixi = dir.join("pixi.toml");
-    std::fs::write(&pixi, "[package]\nname = \"x\"\nversion = \"1.0.0\"\n").unwrap();
+    let pixi = repo_pixi_toml();
     let cli = TestCli::parse_from(["x", "--changelog", "false"]);
     let rc = cli
         .release
@@ -116,6 +144,7 @@ fn pixi_toml_is_always_a_release_asset() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -126,20 +155,69 @@ fn pixi_toml_is_always_a_release_asset() {
         .find(|p| p[0] == "@semantic-release/git")
         .expect("git plugin present even with changelog=false");
     let assets = git[1]["assets"].as_array().unwrap();
-    assert!(assets.iter().any(|a| a == "**/pixi.toml"));
+    assert!(assets.iter().any(|a| a == "pixi.toml"));
     assert!(!assets.iter().any(|a| a == "CHANGELOG.md"));
 }
 
 #[test]
+fn a_version_file_outside_the_working_directory_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    std::fs::write(&pixi, "[package]\nname = \"x\"\nversion = \"1.0.0\"\n").unwrap();
+    let err = TestCli::parse_from(["x"])
+        .release
+        .releaserc_json(
+            &pixi,
+            &pkg("x"),
+            &Pass::Release {
+                changelog_committed: false,
+            },
+            AssetBase::WorkingDir,
+        )
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("outside the working directory"),
+        "{err:#}"
+    );
+}
+
+#[test]
+fn a_package_dir_base_leaves_out_version_files_outside_the_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = "[package]\nname = \"foo\"\nversion = \"1.0.0\"\n";
+    let pkg_dir = tmp.path().join("packages/foo");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::create_dir(tmp.path().join(".git")).unwrap();
+    std::fs::write(pkg_dir.join("pixi.toml"), manifest).unwrap();
+    std::fs::write(pkg_dir.join("Cargo.toml"), manifest).unwrap();
+    std::fs::write(tmp.path().join("Cargo.lock"), "version = 3\n").unwrap();
+    let rc = TestCli::parse_from(["x"])
+        .release
+        .releaserc_json(
+            &pkg_dir.join("pixi.toml"),
+            &pkg("foo"),
+            &Pass::Release {
+                changelog_committed: true,
+            },
+            AssetBase::PackageDir,
+        )
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
+    let git = v["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p[0] == "@semantic-release/git")
+        .unwrap();
+    assert_eq!(
+        git[1]["assets"],
+        serde_json::json!(["CHANGELOG.md", "pixi.toml", "Cargo.toml"])
+    );
+}
+
+#[test]
 fn git_commit_message_names_the_package() {
-    let dir = std::env::temp_dir().join("mise-release-msg-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let pixi = dir.join("pixi.toml");
-    std::fs::write(
-        &pixi,
-        "[package]\nname = \"object_tracker\"\nversion = \"1.0.0\"\n",
-    )
-    .unwrap();
+    let pixi = repo_pixi_toml();
     let cli = TestCli::parse_from(["x"]);
     let rc = cli
         .release
@@ -149,6 +227,7 @@ fn git_commit_message_names_the_package() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -172,10 +251,7 @@ fn git_commit_message_names_the_package() {
 
 #[test]
 fn exec_cmd_paths_are_absolute() {
-    let dir = std::env::temp_dir().join("mise-release-abs-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let pixi = dir.join("pixi.toml");
-    std::fs::write(&pixi, "[package]\nname = \"x\"\nversion = \"1.0.0\"\n").unwrap();
+    let pixi = repo_pixi_toml();
     let cli = TestCli::parse_from(["x", "--package-dir", "packages"]);
     let rc = cli
         .release
@@ -185,6 +261,7 @@ fn exec_cmd_paths_are_absolute() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -207,10 +284,7 @@ fn exec_cmd_paths_are_absolute() {
 
 #[test]
 fn prepare_cmd_runs_verify_siblings_before_bump() {
-    let dir = std::env::temp_dir().join("mise-release-verify-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let pixi = dir.join("pixi.toml");
-    std::fs::write(&pixi, "[package]\nname = \"x\"\nversion = \"1.0.0\"\n").unwrap();
+    let pixi = repo_pixi_toml();
     let cli = TestCli::parse_from(["x"]);
     let rc = cli
         .release
@@ -220,6 +294,7 @@ fn prepare_cmd_runs_verify_siblings_before_bump() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -368,14 +443,17 @@ fn plugin_names(rc: &str) -> Vec<String> {
 
 #[test]
 fn record_pass_adds_record_plugin_and_no_changelog() {
-    let dir = std::env::temp_dir().join("mise-release-record-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let pixi = dir.join("pixi.toml");
-    std::fs::write(&pixi, "[package]\nname = \"x\"\nversion = \"1.0.0\"\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pixi = repo_pixi_toml();
     let cli = TestCli::parse_from(["x"]);
     let rc = cli
         .release
-        .releaserc_json(&pixi, &pkg("x"), &Pass::Record { dir: &dir })
+        .releaserc_json(
+            &pixi,
+            &pkg("x"),
+            &Pass::Record { dir: dir.path() },
+            AssetBase::WorkingDir,
+        )
         .unwrap();
     let names = plugin_names(&rc);
     assert!(names.iter().any(|n| n.ends_with("/record_release.js")));
@@ -392,10 +470,7 @@ fn record_pass_adds_record_plugin_and_no_changelog() {
 
 #[test]
 fn release_pass_skips_changelog_plugin_once_committed() {
-    let dir = std::env::temp_dir().join("mise-release-committed-test");
-    std::fs::create_dir_all(&dir).unwrap();
-    let pixi = dir.join("pixi.toml");
-    std::fs::write(&pixi, "[package]\nname = \"x\"\nversion = \"1.0.0\"\n").unwrap();
+    let pixi = repo_pixi_toml();
     let cli = TestCli::parse_from(["x"]);
     let committed = cli
         .release
@@ -405,6 +480,7 @@ fn release_pass_skips_changelog_plugin_once_committed() {
             &Pass::Release {
                 changelog_committed: true,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     assert!(!plugin_names(&committed).contains(&"@semantic-release/changelog".to_string()));
@@ -416,6 +492,7 @@ fn release_pass_skips_changelog_plugin_once_committed() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     assert!(plugin_names(&fresh).contains(&"@semantic-release/changelog".to_string()));

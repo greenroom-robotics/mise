@@ -109,11 +109,6 @@ jobs:
       # other pixi-native repos), not the deprecated recipes-release.yml.
       # package-dir "." -> the root pixi.toml is the package (see ci discover).
       # skip-setup -> reuse the setup above instead of the action's setup@v2.
-      #
-      # extra-prepare-cmd + extra-git-assets fold the Cargo.toml/Cargo.lock bump
-      # into the same `chore(release)` commit and tag as pixi.toml, so
-      # `mise --version` (CARGO_PKG_VERSION) tracks the released package without
-      # a follow-up commit.
       - uses: ./.github/actions/release
         with:
           skip-setup: "true"
@@ -124,8 +119,6 @@ jobs:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           package-dir: "."
-          extra-git-assets: "Cargo.toml Cargo.lock"
-          extra-prepare-cmd: "mise ci sync-cargo --version=${nextRelease.version}"
 
   # Slides the bare `v<MAJOR>` tag (e.g. `v1`, `v2`) forward whenever the
   # release job above cuts a new exact `mise@X.Y.Z` tag. Consumers pin

@@ -149,6 +149,42 @@ fn ci_bump_pixi_help_lists_known_flags() {
 }
 
 #[test]
+fn ci_bump_pixi_prints_the_version_each_file_got() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    std::fs::write(&pixi, "[package]\nname = \"pkg\"\nversion = \"1.0.0\"\n").unwrap();
+    std::fs::write(
+        tmp.path().join("pyproject.toml"),
+        "[project]\nname = \"pkg\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("package.xml"),
+        "<package><version>1.0.0</version></package>\n",
+    )
+    .unwrap();
+    let out = mise()
+        .args(["ci", "bump-pixi", "--version=2.0.0-rc.1", "--pixi-toml"])
+        .arg(&pixi)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("pixi.toml to version 2.0.0-rc.1"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("pyproject.toml to version 2.0.0rc1"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("package.xml to version 2.0.0\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn ci_release_against_empty_dir_errors_cleanly() {
     let tmp = tempfile::tempdir().unwrap();
     let out = mise()

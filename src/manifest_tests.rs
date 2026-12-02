@@ -424,6 +424,46 @@ fn a_sibling_whose_version_is_unreadable_fails_the_sweep_loudly() {
     assert!(msg.contains("epoch"), "got: {msg}");
 }
 
+fn make_pkg_with_mise_table(root: &Path, name: &str, mise_table: &str) {
+    let pkg = root.join(name);
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(
+        pkg.join("pixi.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n\n[tool.mise]\n{mise_table}"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_sibling_with_a_malformed_mise_table_is_fatal_to_the_sweep() {
+    let tmp = TempDir::new().unwrap();
+    make_pkg(tmp.path(), "alpha");
+    make_pkg_with_mise_table(tmp.path(), "listed", "version-files = \"Cargo.toml\"\n");
+    let msg = format!("{:#}", discover(tmp.path(), None).unwrap_err());
+    assert!(msg.contains("listed"), "got: {msg}");
+    assert!(msg.contains("[tool.mise]"), "got: {msg}");
+}
+
+#[test]
+fn a_misspelled_mise_key_is_fatal_to_the_sweep() {
+    for key in ["version_files", "version-file"] {
+        let tmp = TempDir::new().unwrap();
+        make_pkg(tmp.path(), "alpha");
+        make_pkg_with_mise_table(tmp.path(), "listed", &format!("{key} = [\"Cargo.toml\"]\n"));
+        let msg = format!("{:#}", discover(tmp.path(), None).unwrap_err());
+        assert!(msg.contains(key), "got: {msg}");
+    }
+}
+
+#[test]
+fn another_tools_table_is_not_read() {
+    let manifest = PackageManifest::parse(
+        "[package]\nname = \"x\"\nversion = \"1.0.0\"\n\n[tool.other]\nversion_files = 1\n",
+    )
+    .unwrap();
+    assert_eq!(manifest.listed_version_files().len(), 0);
+}
+
 #[test]
 fn discover_with_a_filter_still_reports_a_malformed_manifest() {
     // An explicit request is answered or refused — never silently empty.
@@ -450,7 +490,10 @@ fn discover_skips_directories_without_pixi_toml() {
 // ---------------------------------------------------------------------------
 
 fn test_target_paths(targets: &[TestTarget]) -> Vec<PathBuf> {
-    targets.iter().map(|t| t.manifest_path.clone()).collect()
+    targets
+        .iter()
+        .map(|t| t.manifest_path().to_path_buf())
+        .collect()
 }
 
 #[test]
@@ -474,8 +517,12 @@ fn discover_test_targets_filter_returns_workspace_only_manifest() {
     make_workspace_only(tmp.path(), "robot_variant");
     let result = discover_test_targets(tmp.path(), Some(&pn("robot_variant"))).unwrap();
     assert_eq!(result.len(), 1);
-    assert!(result[0].manifest_path.ends_with("robot_variant/pixi.toml"));
-    assert_eq!(result[0].dir, tmp.path().join("robot_variant"));
+    assert!(
+        result[0]
+            .manifest_path()
+            .ends_with("robot_variant/pixi.toml")
+    );
+    assert_eq!(result[0].dir(), tmp.path().join("robot_variant"));
 }
 
 #[test]
@@ -494,6 +541,16 @@ fn discover_test_targets_filter_still_reports_a_malformed_manifest() {
     fs::write(pkg.join("pixi.toml"), "[workspace\nname = ").unwrap();
     let err = discover_test_targets(tmp.path(), Some(&pn("broken"))).unwrap_err();
     assert!(format!("{err:#}").contains("parsing"));
+}
+
+#[test]
+fn discover_test_targets_fails_on_a_malformed_mise_table() {
+    let tmp = TempDir::new().unwrap();
+    make_pkg(tmp.path(), "alpha");
+    make_pkg_with_mise_table(tmp.path(), "listed", "version-files = \"Cargo.toml\"\n");
+    let msg = format!("{:#}", discover_test_targets(tmp.path(), None).unwrap_err());
+    assert!(msg.contains("listed"), "got: {msg}");
+    assert!(msg.contains("[tool.mise]"), "got: {msg}");
 }
 
 #[test]
@@ -563,9 +620,15 @@ description = "Test"
     assert!(after.contains(r#"version = "1.2.3""#));
 }
 
-/// `set_package_version` is shared with `ci sync-cargo`: Cargo.toml has the
-/// same `[package] version` shape, and the lookalike dependency version lines
-/// must not move.
+#[test]
+fn set_package_version_keeps_the_quotes_and_comment_of_the_version() {
+    for quoted in [r#""1.0.0""#, "'1.0.0'", r#""""1.0.0""""#, "'''1.0.0'''"] {
+        let before = format!("[package]\nname = \"foo\"\nversion = {quoted}  # released\n");
+        let after = set_package_version(&before, &ver("1.2.3")).unwrap();
+        assert_eq!(after, before.replace("1.0.0", "1.2.3"));
+    }
+}
+
 #[test]
 fn set_package_version_bumps_only_the_package_version_in_cargo_toml() {
     let before = r#"[package]

@@ -1,14 +1,16 @@
-name: Bump pixi.toml(s) and tag the release
+name: Bump version files and tag the release
 description: >-
   Release one or more packages at an externally-chosen version: write it into
-  each package's pixi.toml via `mise ci bump-pixi`, make one commit containing
-  every bump, tag `<pkg>@<version>` per package at that commit and push all of
-  it. For versions owned by something other than the packages' own commits
-  (e.g. a product image release) — the farm builds from pixi.toml at the
-  tagged rev, so tagging without the bump would republish the old version.
-  Pair with the recipes-pr action, which discovers the tags and opens the
-  recipe PR. Requires a checkout of the branch to bump with enough history to
-  commit (fetch-depth 0 is simplest).
+  every version file of each package via `mise ci bump-pixi` (pixi.toml, plus
+  Cargo.toml/Cargo.lock, package.xml, pyproject.toml, setup.py and
+  `[tool.mise] version-files` where present), make one commit containing every
+  bump, tag `<pkg>@<version>` per package at that commit and push all of it.
+  For versions owned by something other than the packages' own commits (e.g. a
+  product image release) — the farm builds from pixi.toml at the tagged rev,
+  so tagging without the bump would republish the old version. Pair with the
+  recipes-pr action, which discovers the tags and opens the recipe PR.
+  Requires a checkout of the branch to bump with enough history to commit
+  (fetch-depth 0 is simplest).
 author: Greenroom Robotics
 
 inputs:

@@ -1,4 +1,5 @@
 use crate::manifest::TestTarget;
+use crate::version_file::VersionFiles;
 use clap::Args;
 use color_eyre::eyre::{ContextCompat, WrapErr};
 use std::ffi::OsStr;
@@ -77,6 +78,7 @@ impl Test {
         if pkgs.is_empty() {
             color_eyre::eyre::bail!("no packages found under {}", self.package_dir.display());
         }
+        resolve_version_files(&pkgs)?;
         let failed: Vec<String> = pkgs
             .iter()
             .flat_map(|pkg| jobs.iter().map(move |job| (pkg, job)))
@@ -95,7 +97,7 @@ impl Test {
     /// a signal, which ROS tests do manage) is reported alongside the others by
     /// the caller rather than abandoning the remaining packages.
     fn run_job(&self, pkg: &TestTarget, job: &Job) -> color_eyre::eyre::Result<Option<String>> {
-        let pkg_dir = &pkg.dir;
+        let pkg_dir = pkg.dir();
         println!(
             "==> mise ci test :: {} [{}:{}]{}",
             pkg_dir.display(),
@@ -110,7 +112,7 @@ impl Test {
         }
         argv.extend([
             OsStr::new("--manifest-path"),
-            pkg.manifest_path.as_os_str(),
+            pkg.manifest_path().as_os_str(),
             OsStr::new("-e"),
             OsStr::new(&job.env),
         ]);
@@ -129,6 +131,15 @@ impl Test {
         }
         Ok((code != Some(0)).then(|| format!("{} [{}:{}]", pkg_dir.display(), job.env, job.task)))
     }
+}
+
+/// Resolves, without writing any, the version files of every package among
+/// `targets`.
+fn resolve_version_files(targets: &[TestTarget]) -> color_eyre::eyre::Result<()> {
+    for pkg in targets.iter().filter_map(TestTarget::package) {
+        VersionFiles::resolve(pkg)?;
+    }
+    Ok(())
 }
 
 /// Collect a package's `JUnit` XML test reports into `report_dir`.

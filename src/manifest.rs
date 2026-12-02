@@ -13,10 +13,12 @@
 
 use color_eyre::eyre::{Result, WrapErr, bail, eyre};
 use serde::Deserialize;
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use crate::consts::PIXI_TOML;
 use crate::types::{LocalChannel, PackageName, SiblingPinStyle, Version};
+use crate::version_file::ListedVersionFile;
 use url::Url;
 
 /// The dependency tables a pixi package can declare, in scan order.
@@ -87,6 +89,8 @@ pub enum Manifest {
 pub struct PackageManifest {
     package: PackageSection,
     crate_source: CrateSource,
+    /// `[tool.mise].version-files`.
+    listed_version_files: Vec<ListedVersionFile>,
     /// Every dependency entry across [`DEP_TABLES`], in that order.
     deps: Vec<Dep>,
 }
@@ -128,6 +132,26 @@ struct ManifestRaw {
     package: Option<toml::Value>,
 }
 
+/// `[tool.mise]`, which only this tool reads, so an unknown key in it is a
+/// typo rather than another tool's setting.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct MiseTable {
+    #[serde(default)]
+    version_files: Vec<ListedVersionFile>,
+}
+
+impl MiseTable {
+    fn parse(manifest: &toml::Value) -> Result<Self> {
+        manifest
+            .get("tool")
+            .and_then(|tool| tool.get("mise"))
+            .cloned()
+            .map_or_else(|| Ok(Self::default()), toml::Value::try_into)
+            .context("[tool.mise]")
+    }
+}
+
 /// Both identity keys are required: a `[package]` table that does not name and
 /// version itself is rejected here, once, rather than at every use.
 #[derive(Debug, Deserialize)]
@@ -162,6 +186,7 @@ impl Manifest {
     pub fn parse(text: &str) -> Result<Self> {
         let value: toml::Value = toml::from_str(text)?;
         let deps = collect_deps(&value)?;
+        let mise = MiseTable::parse(&value);
         let raw: ManifestRaw = value.try_into()?;
         Ok(match raw.package {
             None => Self::WorkspaceOnly,
@@ -171,6 +196,7 @@ impl Manifest {
                 Self::Package(PackageManifest {
                     package,
                     crate_source,
+                    listed_version_files: mise?.version_files,
                     deps,
                 })
             }
@@ -330,6 +356,11 @@ impl PackageManifest {
         &self.crate_source
     }
 
+    #[must_use]
+    pub fn listed_version_files(&self) -> &[ListedVersionFile] {
+        &self.listed_version_files
+    }
+
     /// Every dependency entry, across all of [`DEP_TABLES`].
     #[must_use]
     pub fn deps(&self) -> &[Dep] {
@@ -411,9 +442,7 @@ impl Package {
 /// nothing about its neighbours — each variant lets the sweep decide per kind
 /// instead of aborting on all of them.
 enum Candidate {
-    Package(Box<Package>),
-    /// Parsed, but declares no `[package]` — see [`Manifest::WorkspaceOnly`].
-    WorkspaceOnly,
+    Parsed(TestTarget),
     /// Unreadable or unparseable, in a way that says nothing about whether this
     /// was ever meant to be a releasable package.
     Unusable {
@@ -424,6 +453,12 @@ enum Candidate {
     /// and `version` — either key absent, or spelled in a way our newtypes
     /// reject. This *is* a package, so it is fatal even in a tolerant sweep.
     UnreadableIdentity {
+        path: PathBuf,
+        error: color_eyre::eyre::Report,
+    },
+    /// Declares a `[package]` whose `[tool.mise]` this tool cannot read. That
+    /// table is only for this tool, so it is fatal even in a tolerant sweep.
+    UnreadableMiseTable {
         path: PathBuf,
         error: color_eyre::eyre::Report,
     },
@@ -443,14 +478,13 @@ impl Candidate {
         };
         match Manifest::parse(&text).with_context(|| format!("parsing {}", manifest_path.display()))
         {
-            Ok(Manifest::Package(manifest)) => {
-                Self::Package(Box::new(Package::new(manifest_path, manifest)))
-            }
-            Ok(Manifest::WorkspaceOnly) => Self::WorkspaceOnly,
+            Ok(manifest) => Self::Parsed(TestTarget::new(manifest_path, manifest)),
             Err(error) => {
                 let path = manifest_path.to_path_buf();
                 if declares_unreadable_identity(&text) {
                     Self::UnreadableIdentity { path, error }
+                } else if declares_unreadable_mise_table(&text) {
+                    Self::UnreadableMiseTable { path, error }
                 } else {
                     Self::Unusable { path, error }
                 }
@@ -458,23 +492,27 @@ impl Candidate {
         }
     }
 
-    /// The package, if this candidate is one.
+    /// The parsed manifest, if this candidate is one.
     ///
     /// An unusable manifest is named in a warning and dropped — silence would
     /// make a typo in one manifest look like a package that simply isn't
     /// there. A manifest whose *identity* is unreadable is an error instead:
     /// dropping it would take a package that exists, and that a release run is
     /// very likely meant to include, out of the run without failing it.
-    fn into_package(self) -> Result<Option<Package>> {
+    fn into_test_target(self) -> Result<Option<TestTarget>> {
         match self {
-            Self::Package(pkg) => Ok(Some(*pkg)),
-            Self::WorkspaceOnly => Ok(None),
+            Self::Parsed(target) => Ok(Some(target)),
             Self::Unusable { path, error } => {
                 tracing::warn!("skipping {}: {error:#}", path.display());
                 Ok(None)
             }
             Self::UnreadableIdentity { path, error } => Err(error.wrap_err(format!(
                 "{} declares a package this tool cannot identify; it would have been \
+                 skipped and never built",
+                path.display()
+            ))),
+            Self::UnreadableMiseTable { path, error } => Err(error.wrap_err(format!(
+                "{} declares a package with an invalid [tool.mise]; it would have been \
                  skipped and never built",
                 path.display()
             ))),
@@ -508,6 +546,14 @@ fn declares_unreadable_identity(text: &str) -> bool {
         || unreadable("version", |s| Version::parse(s).is_ok())
 }
 
+/// Whether `text` is valid TOML declaring a `[package]` table and a
+/// `[tool.mise]` that does not parse.
+fn declares_unreadable_mise_table(text: &str) -> bool {
+    toml::from_str::<toml::Value>(text).is_ok_and(|value| {
+        value.get("package").is_some_and(toml::Value::is_table) && MiseTable::parse(&value).is_err()
+    })
+}
+
 /// Discover per-package pixi workspaces under `package_dir`, parsing each
 /// manifest exactly once.
 ///
@@ -527,14 +573,14 @@ pub fn discover(package_dir: &Path, filter: Option<&PackageName>) -> Result<Vec<
     // would drop a real package from the release).
     let root_pixi = package_dir.join(PIXI_TOML);
     if root_pixi.exists()
-        && let Some(pkg) = Candidate::read(&root_pixi).into_package()?
+        && let Some(TestTarget::Package(pkg)) = Candidate::read(&root_pixi).into_test_target()?
     {
         let id = pkg.identity();
         match filter {
             Some(name) if *name != id.name => {
                 color_eyre::eyre::bail!("package {name} not found; root package is {}", id.name)
             }
-            _ => return Ok(vec![pkg]),
+            _ => return Ok(vec![*pkg]),
         }
     }
 
@@ -554,41 +600,81 @@ pub fn discover(package_dir: &Path, filter: Option<&PackageName>) -> Result<Vec<
         return Ok(vec![Package::new(&pixi, manifest)]);
     }
 
+    Ok(sweep(package_dir)?
+        .into_iter()
+        .filter_map(TestTarget::into_package)
+        .collect())
+}
+
+/// Every parsed manifest one directory below `package_dir`, sorted by path.
+/// See [`Candidate::into_test_target`] for what is skipped and what is fatal.
+fn sweep(package_dir: &Path) -> Result<Vec<TestTarget>> {
     let mut out = Vec::new();
     let entries = std::fs::read_dir(package_dir)
         .with_context(|| format!("reading {}", package_dir.display()))?;
     for entry in entries {
-        let entry = entry?;
-        let pixi = entry.path().join(PIXI_TOML);
-        if !pixi.exists() {
-            continue;
-        }
-        if let Some(pkg) = Candidate::read(&pixi).into_package()? {
-            out.push(pkg);
+        let pixi = entry?.path().join(PIXI_TOML);
+        if pixi.exists()
+            && let Some(target) = Candidate::read(&pixi).into_test_target()?
+        {
+            out.push(target);
         }
     }
-    out.sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
+    out.sort_by(|a, b| a.manifest_path().cmp(b.manifest_path()));
     Ok(out)
 }
 
 /// A pixi manifest `mise ci test` can run pixi commands against.
-///
-/// Either a releasable [`Package`] or a workspace-only manifest. Running tests
-/// never reads package identity, only the manifest path and the directory pixi
-/// commands run in.
 #[derive(Debug)]
-pub struct TestTarget {
-    pub manifest_path: PathBuf,
-    pub dir: PathBuf,
+pub enum TestTarget {
+    Package(Box<Package>),
+    /// The path of a manifest that declares no `[package]`; see
+    /// [`Manifest::WorkspaceOnly`].
+    WorkspaceOnly(PathBuf),
 }
 
 impl TestTarget {
-    fn new(manifest_path: &Path) -> Self {
-        Self {
-            manifest_path: manifest_path.to_path_buf(),
-            dir: manifest_path
-                .parent()
-                .map_or_else(PathBuf::new, Path::to_path_buf),
+    fn new(manifest_path: &Path, manifest: Manifest) -> Self {
+        match manifest {
+            Manifest::Package(manifest) => {
+                Self::Package(Box::new(Package::new(manifest_path, manifest)))
+            }
+            Manifest::WorkspaceOnly => Self::WorkspaceOnly(manifest_path.to_path_buf()),
+        }
+    }
+
+    fn read(manifest_path: &Path) -> Result<Self> {
+        Ok(Self::new(manifest_path, Manifest::read(manifest_path)?))
+    }
+
+    #[must_use]
+    pub fn manifest_path(&self) -> &Path {
+        match self {
+            Self::Package(pkg) => &pkg.manifest_path,
+            Self::WorkspaceOnly(manifest_path) => manifest_path,
+        }
+    }
+
+    /// The directory holding the manifest, which pixi commands run in.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        self.manifest_path()
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+    }
+
+    #[must_use]
+    pub fn package(&self) -> Option<&Package> {
+        match self {
+            Self::Package(pkg) => Some(pkg),
+            Self::WorkspaceOnly(_) => None,
+        }
+    }
+
+    fn into_package(self) -> Option<Package> {
+        match self {
+            Self::Package(pkg) => Some(*pkg),
+            Self::WorkspaceOnly(_) => None,
         }
     }
 }
@@ -597,8 +683,8 @@ impl TestTarget {
 ///
 /// Like [`discover`], but also includes workspace-only manifests alongside
 /// releasable packages, since `mise ci test` runs `pixi install`/`pixi run`
-/// against any pixi manifest and has no use for package identity. Same
-/// root-package-layout fallback and filter semantics as [`discover`] otherwise.
+/// against any pixi manifest. Same root-package-layout fallback and filter
+/// semantics as [`discover`] otherwise.
 pub fn discover_test_targets(
     package_dir: &Path,
     filter: Option<&PackageName>,
@@ -608,40 +694,26 @@ pub fn discover_test_targets(
     if let Some(name) = filter {
         let pixi = package_dir.join(name.as_str()).join(PIXI_TOML);
         if pixi.exists() {
-            Manifest::read(&pixi)?; // fail loudly here, not inside pixi
-            return Ok(vec![TestTarget::new(&pixi)]);
+            return Ok(vec![TestTarget::read(&pixi)?]); // fail loudly here, not inside pixi
         }
         // Root-package layout fallback: package_dir itself is the manifest
         // (e.g. a single-package repo run with `--package-dir .`).
         if root_pixi.exists()
-            && let Manifest::Package(m) = Manifest::read(&root_pixi)?
-            && m.identity().name == *name
+            && let TestTarget::Package(pkg) = TestTarget::read(&root_pixi)?
+            && pkg.identity().name == *name
         {
-            return Ok(vec![TestTarget::new(&root_pixi)]);
+            return Ok(vec![TestTarget::Package(pkg)]);
         }
         color_eyre::eyre::bail!("package {name} not found at {}", pixi.display());
     }
 
-    if root_pixi.exists() && Manifest::read(&root_pixi).is_ok() {
-        return Ok(vec![TestTarget::new(&root_pixi)]);
+    if root_pixi.exists()
+        && let Some(target) = Candidate::read(&root_pixi).into_test_target()?
+    {
+        return Ok(vec![target]);
     }
 
-    let mut out = Vec::new();
-    let entries = std::fs::read_dir(package_dir)
-        .with_context(|| format!("reading {}", package_dir.display()))?;
-    for entry in entries {
-        let entry = entry?;
-        let pixi = entry.path().join(PIXI_TOML);
-        if !pixi.exists() {
-            continue;
-        }
-        match Manifest::read(&pixi) {
-            Ok(_) => out.push(TestTarget::new(&pixi)),
-            Err(error) => tracing::warn!("skipping {}: {error:#}", pixi.display()),
-        }
-    }
-    out.sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
-    Ok(out)
+    sweep(package_dir)
 }
 
 // ---------------------------------------------------------------------------
@@ -652,19 +724,55 @@ pub fn discover_test_targets(
 ///
 /// Not pixi-specific:
 /// Cargo.toml has the same `[package] version` shape. Errors if there is no
-/// `[package]` table or it has no `version` key.
-pub fn set_package_version(toml_text: &str, version: &Version) -> Result<String> {
+/// `[package]` table or its `version` is missing or not a string.
+pub fn set_package_version(toml_text: &str, version: &impl fmt::Display) -> Result<String> {
     let mut doc: toml_edit::DocumentMut = toml_text.parse().context("parsing TOML")?;
-    let package = doc
+    let slot = doc
         .get_mut("package")
-        .ok_or_else(|| color_eyre::eyre::eyre!("no [package] table found"))?
+        .ok_or_else(|| eyre!("no [package] table found"))?
         .as_table_mut()
-        .ok_or_else(|| color_eyre::eyre::eyre!("[package] is not a table"))?;
-    if !package.contains_key("version") {
-        color_eyre::eyre::bail!("no version key in [package] table");
-    }
-    package["version"] = toml_edit::value(version.to_string());
+        .ok_or_else(|| eyre!("[package] is not a table"))?
+        .get_mut("version")
+        .ok_or_else(|| eyre!("no version key in [package] table"))?;
+    set_string_keeping_format(slot, &version.to_string()).context("[package].version")?;
     Ok(doc.to_string())
+}
+
+/// Sets the string at `slot` to `text`, keeping its quotes and the spacing and
+/// comment around it.
+pub fn set_string_keeping_format(slot: &mut toml_edit::Item, text: &str) -> Result<()> {
+    let Some(toml_edit::Value::String(old)) = slot.as_value() else {
+        bail!("not a string");
+    };
+    let mut new = string_quoted_like(old, text)?;
+    *new.decor_mut() = old.decor().clone();
+    *slot = toml_edit::Item::Value(new);
+    Ok(())
+}
+
+const STRING_DELIMITERS: [&str; 4] = [r#"""""#, "'''", "\"", "'"];
+
+fn string_quoted_like(old: &toml_edit::Formatted<String>, text: &str) -> Result<toml_edit::Value> {
+    let delimiter = string_delimiter(old);
+    let new: toml_edit::Value = format!("{delimiter}{text}{delimiter}")
+        .parse()
+        .with_context(|| format!("{text:?} cannot be quoted with {delimiter}"))?;
+    if new.as_str() != Some(text) {
+        bail!("{text:?} cannot be quoted with {delimiter}");
+    }
+    Ok(new)
+}
+
+fn string_delimiter(string: &toml_edit::Formatted<String>) -> &'static str {
+    string
+        .as_repr()
+        .and_then(|repr| repr.as_raw().as_str())
+        .and_then(|raw| {
+            STRING_DELIMITERS
+                .into_iter()
+                .find(|delimiter| raw.starts_with(delimiter))
+        })
+        .unwrap_or("\"")
 }
 
 /// Front-insert channels into `[workspace].channels`, so they win over the

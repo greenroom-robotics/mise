@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::sync_cargo::{cargo_files, sync_package};
 use crate::manifest::Package;
 use crate::types::{PackageName, ReleaseTag, Version};
+use crate::version_file::{BumpPlan, VersionFiles};
 
 const RECORD_PLUGIN: &str = include_str!("record_release.js");
 
@@ -19,6 +19,37 @@ enum Pass<'a> {
     /// already prepended CHANGELOG.md, so the changelog plugin must not run
     /// again and dirty the tree.
     Release { changelog_committed: bool },
+}
+
+/// What semantic-release resolves its git asset paths against.
+#[derive(Clone, Copy)]
+enum AssetBase {
+    /// The working directory, which must hold every version file.
+    WorkingDir,
+    /// The package's own directory. A version file outside it is left out.
+    PackageDir,
+}
+
+impl AssetBase {
+    fn dir(self, pkg: &Package) -> color_eyre::eyre::Result<PathBuf> {
+        match self {
+            Self::WorkingDir => canonical(Path::new(".")),
+            Self::PackageDir => canonical(&pkg.dir),
+        }
+    }
+
+    /// `path` relative to `dir`, the resolved directory of this base.
+    fn asset(self, path: &Path, dir: &Path) -> color_eyre::eyre::Result<Option<String>> {
+        match (path.strip_prefix(dir), self) {
+            (Ok(relative), _) => Ok(Some(relative.to_string_lossy().into_owned())),
+            (Err(_), Self::PackageDir) => Ok(None),
+            (Err(_), Self::WorkingDir) => Err(color_eyre::eyre::eyre!(
+                "{} is outside the working directory {}, so the release commit cannot include it",
+                path.display(),
+                dir.display()
+            )),
+        }
+    }
 }
 
 /// What the record plugin wrote for one package in the dry-run pass.
@@ -74,12 +105,13 @@ pub struct Release {
     /// Whether to create a GitHub release.
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     pub github_release: bool,
-    /// Extra path(s) to include in the release commit alongside pixi.toml,
-    /// committed and tagged in the same `chore(release)` commit. Repeatable.
+    /// Extra path(s) to include in the release commit alongside the package's
+    /// version files, committed and tagged in the same `chore(release)`
+    /// commit. Repeatable.
     #[arg(long)]
     pub extra_git_asset: Vec<String>,
     /// Extra shell command appended (with `&&`) to semantic-release's prepare
-    /// step, run after the pixi bump and before the release commit. The
+    /// step, run after the version-file bump and before the release commit. The
     /// `${nextRelease.version}` placeholder is available.
     #[arg(long)]
     pub extra_prepare_cmd: Option<String>,
@@ -212,6 +244,56 @@ fn read_recorded<'p>(
     Ok(out)
 }
 
+/// Every version file of each released package, bumped to its recorded
+/// version.
+fn plan_version_bumps(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<BumpPlan> {
+    releases
+        .iter()
+        .try_fold(BumpPlan::default(), |plan, (pkg, rel)| {
+            plan.bump(&VersionFiles::resolve(pkg)?, &rel.version)
+        })
+}
+
+fn prepend_changelogs(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<Vec<PathBuf>> {
+    releases
+        .iter()
+        .map(|(pkg, rel)| {
+            let changelog = pkg.dir.join("CHANGELOG.md");
+            let existing = std::fs::read_to_string(&changelog).unwrap_or_default();
+            std::fs::write(&changelog, prepend_changelog(&existing, &rel.notes))
+                .with_context(|| format!("writing {}", changelog.display()))?;
+            Ok(changelog)
+        })
+        .collect()
+}
+
+/// Every version file of the package at `pixi` that is an asset relative to
+/// `base`.
+fn version_file_assets(pixi: &Path, base: AssetBase) -> color_eyre::eyre::Result<Vec<String>> {
+    let pkg = Package::read(pixi)?;
+    let dir = base.dir(&pkg)?;
+    VersionFiles::resolve(&pkg)?
+        .paths()
+        .map(|path| base.asset(&canonical(path)?, &dir))
+        .filter_map(Result::transpose)
+        .collect()
+}
+
+/// `path` with every symlink in it resolved.
+fn canonical(path: &Path) -> color_eyre::eyre::Result<PathBuf> {
+    path.canonicalize()
+        .with_context(|| format!("resolving {}", path.display()))
+}
+
+fn commit_and_push(files: &[PathBuf], message: &str) -> color_eyre::eyre::Result<()> {
+    let mut add = vec!["add".to_string(), "--".to_string()];
+    add.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
+    crate::process::git(&add)?;
+    crate::process::git(&["commit", "--quiet", "-m", message])?;
+    let refspec = format!("HEAD:refs/heads/{}", release_branch()?);
+    crate::process::git(&["push", "origin", &refspec])
+}
+
 /// Merge a `workspaces` array into the root package.json, creating a minimal
 /// one if absent.
 fn ensure_root_workspaces(
@@ -251,12 +333,16 @@ impl Release {
             let pass = Pass::Release {
                 changelog_committed: false,
             };
-            self.write_releasercs(&pkgs, &pass)?;
+            self.write_releasercs(&pkgs, &pass, AssetBase::WorkingDir)?;
             // Plain semantic-release resolves its config from cwd — a .releaserc
             // down in the package dir is invisible to it, and its own defaults
             // have no `main` branch (ERELEASEBRANCHES).
-            let releaserc =
-                self.releaserc_json(&first.manifest_path, &first.identity().name, &pass)?;
+            let releaserc = self.releaserc_json(
+                &first.manifest_path,
+                &first.identity().name,
+                &pass,
+                AssetBase::WorkingDir,
+            )?;
             std::fs::write(".releaserc", releaserc)?;
             return crate::process::run("npx", &argv);
         }
@@ -285,6 +371,7 @@ impl Release {
             &Pass::Record {
                 dir: record_dir.path(),
             },
+            AssetBase::PackageDir,
         )?;
         let mut dry_argv = argv.clone();
         dry_argv.push("--dry-run".to_string());
@@ -301,48 +388,34 @@ impl Release {
             &Pass::Release {
                 changelog_committed: self.changelog,
             },
+            AssetBase::PackageDir,
         )?;
         crate::process::run("npx", &argv)
     }
 
-    fn write_releasercs(&self, pkgs: &[Package], pass: &Pass) -> color_eyre::eyre::Result<()> {
+    fn write_releasercs(
+        &self,
+        pkgs: &[Package],
+        pass: &Pass,
+        base: AssetBase,
+    ) -> color_eyre::eyre::Result<()> {
         for pkg in pkgs {
-            let releaserc = self.releaserc_json(&pkg.manifest_path, &pkg.identity().name, pass)?;
+            let releaserc =
+                self.releaserc_json(&pkg.manifest_path, &pkg.identity().name, pass, base)?;
             std::fs::write(pkg.dir.join(".releaserc"), releaserc)?;
         }
         Ok(())
     }
 
     fn commit_release(&self, releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<()> {
-        let mut files: Vec<PathBuf> = Vec::new();
-        for (pkg, rel) in releases {
-            let body = std::fs::read_to_string(&pkg.manifest_path)
-                .with_context(|| format!("reading {}", pkg.manifest_path.display()))?;
-            let bumped = crate::manifest::set_package_version(&body, &rel.version)
-                .with_context(|| format!("bumping {}", pkg.manifest_path.display()))?;
-            std::fs::write(&pkg.manifest_path, bumped)?;
-            files.push(pkg.manifest_path.clone());
-            if let Some(crate_dir) = pkg.crate_dir() {
-                files.extend(sync_package(&crate_dir, &rel.version)?);
-            }
-            if self.changelog {
-                let changelog = pkg.dir.join("CHANGELOG.md");
-                let existing = std::fs::read_to_string(&changelog).unwrap_or_default();
-                std::fs::write(&changelog, prepend_changelog(&existing, &rel.notes))?;
-                files.push(changelog);
-            }
+        let mut files = plan_version_bumps(releases)?.apply()?;
+        if self.changelog {
+            files.extend(prepend_changelogs(releases)?);
         }
         let names: Vec<PackageName> = releases.iter().map(|(p, _)| p.identity().name).collect();
         let subjects: Vec<(&PackageName, &Recorded)> =
             names.iter().zip(releases.iter().map(|(_, r)| r)).collect();
-        let message = release_commit_message(&subjects);
-
-        let mut add = vec!["add".to_string(), "--".to_string()];
-        add.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
-        crate::process::git(&add)?;
-        crate::process::git(&["commit", "--quiet", "-m", &message])?;
-        let refspec = format!("HEAD:refs/heads/{}", release_branch()?);
-        crate::process::git(&["push", "origin", &refspec])
+        commit_and_push(&files, &release_commit_message(&subjects))
     }
 
     fn publish_cmd(&self, abs_pkgdir: &Path, pkg_name: &PackageName) -> String {
@@ -365,6 +438,7 @@ impl Release {
         pixi: &Path,
         pkg_name: &PackageName,
         pass: &Pass,
+        base: AssetBase,
     ) -> color_eyre::eyre::Result<String> {
         let branches = self
             .release_branches
@@ -429,14 +503,7 @@ impl Release {
         if self.changelog {
             assets.push("CHANGELOG.md".to_string());
         }
-        assets.push("**/pixi.toml".to_string());
-        if let Some(crate_dir) = Package::read(pixi)?.crate_dir() {
-            assets.extend(
-                cargo_files(&crate_dir)?
-                    .iter()
-                    .map(|p| cwd_relative(&absolute(p)).to_string_lossy().into_owned()),
-            );
-        }
+        assets.extend(version_file_assets(pixi, base)?);
         assets.extend(self.extra_git_asset.iter().cloned());
         // Names the package in the commit subject; otherwise matches
         // @semantic-release/git's default message.

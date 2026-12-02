@@ -253,6 +253,13 @@ impl Version {
         self.parsed.major
     }
 
+    /// The release part as written, without any prerelease.
+    fn release_text(&self) -> &str {
+        self.text
+            .split_once('-')
+            .map_or(self.text.as_str(), |(release, _)| release)
+    }
+
     /// The derived sibling pin `>=<self>,<<major+1>`: floor at this exact
     /// version, cap at the next major. Prerelease floors are fine —
     /// `>=1.24.0-alpha.2,<2` admits the prerelease and everything after it.
@@ -265,6 +272,100 @@ impl Version {
     #[must_use]
     pub fn exact_pin(&self) -> String {
         format!("=={self}")
+    }
+}
+
+/// A [`Version`] spelled for PEP 440.
+///
+/// The release part stays as written. The prerelease must be a bare `label`
+/// or `label.N`: `alpha`, `beta` and `rc` become `a`, `b` and `rc`, any other
+/// label becomes `.dev`, and `N`, or 0 without one, follows. Any other
+/// prerelease has no spelling that keeps it apart from its neighbours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pep440Version(String);
+
+impl TryFrom<&Version> for Pep440Version {
+    type Error = color_eyre::eyre::Report;
+
+    fn try_from(version: &Version) -> color_eyre::eyre::Result<Self> {
+        let prerelease = pep440_prerelease(&version.parsed.pre)
+            .map_err(|e| e.wrap_err(format!("{version} has no PEP 440 spelling")))?;
+        Ok(Self(format!("{}{prerelease}", version.release_text())))
+    }
+}
+
+fn pep440_prerelease(pre: &semver::Prerelease) -> color_eyre::eyre::Result<String> {
+    if pre.is_empty() {
+        return Ok(String::new());
+    }
+    let (label, number) = prerelease_label_and_number(pre)?;
+    Ok(format!("{}{number}", pep440_label(label)))
+}
+
+/// The label and number of a `label` or `label.N` prerelease, the number 0
+/// when absent.
+fn prerelease_label_and_number(pre: &semver::Prerelease) -> color_eyre::eyre::Result<(&str, &str)> {
+    let is_number = |id: &str| id.bytes().all(|b| b.is_ascii_digit());
+    match pre.as_str().split('.').collect::<Vec<_>>().as_slice() {
+        [label] if !is_number(label) => Ok((label, "0")),
+        [label, number] if !is_number(label) && is_number(number) => Ok((label, number)),
+        _ => color_eyre::eyre::bail!("prerelease {pre} is not a label or label.N"),
+    }
+}
+
+fn pep440_label(label: &str) -> &'static str {
+    match label {
+        "alpha" => "a",
+        "beta" => "b",
+        "rc" => "rc",
+        _ => ".dev",
+    }
+}
+
+impl fmt::Display for Pep440Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A [`Version`] as REP 149 allows it: exactly `X.Y.Z`, any prerelease
+/// dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RosVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+}
+
+impl From<&Version> for RosVersion {
+    fn from(version: &Version) -> Self {
+        Self {
+            major: version.parsed.major,
+            minor: version.parsed.minor,
+            patch: version.parsed.patch,
+        }
+    }
+}
+
+impl fmt::Display for RosVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// A [`Version`] as Cargo requires it: the full `X.Y.Z` and any prerelease.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoVersion(semver::Version);
+
+impl From<&Version> for CargoVersion {
+    fn from(version: &Version) -> Self {
+        Self(version.parsed.clone())
+    }
+}
+
+impl fmt::Display for CargoVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 

@@ -13,6 +13,8 @@
 #[path = "e2e/harness.rs"]
 mod harness;
 
+#[path = "e2e/ci_test.rs"]
+mod ci_test;
 #[path = "e2e/recipes_pr.rs"]
 mod recipes_pr;
 #[path = "e2e/release.rs"]
