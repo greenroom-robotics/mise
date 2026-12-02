@@ -63,7 +63,7 @@ fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
     let cli = TestCli::parse_from([
         "x",
         "--extra-prepare-cmd",
-        "mise ci sync-cargo --version=${nextRelease.version}",
+        "./set-version.sh ${nextRelease.version}",
         "--extra-git-asset",
         "Cargo.toml",
         "--extra-git-asset",
@@ -89,7 +89,7 @@ fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
         .unwrap();
     let prepare = exec[1]["prepareCmd"].as_str().unwrap();
     assert!(prepare.contains("mise ci bump-pixi"));
-    assert!(prepare.contains(" && mise ci sync-cargo --version=${nextRelease.version}"));
+    assert!(prepare.contains(" && ./set-version.sh ${nextRelease.version}"));
 
     let git = plugins
         .iter()

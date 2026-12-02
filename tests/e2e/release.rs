@@ -201,13 +201,14 @@ fn single_package_release_commits_cargo_files_of_source_path_crate() {
 }
 
 #[test]
-fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepare_cmd() {
+fn single_package_release_at_virtual_workspace_root_bumps_the_listed_member() {
     let e2e = E2e::new();
     e2e.respond(Shim::Npx, &[], "");
     let src = e2e.path().join("source");
     let pixi = package_pixi_toml(
         "lighthouse",
-        "\n[package.build.backend]\nname = \"pixi-build-rattler-build\"\nversion = \"*\"\n",
+        "\n[package.build.backend]\nname = \"pixi-build-rattler-build\"\nversion = \"*\"\n\n\
+         [tool.mise]\nversion-files = [\"crates/lighthouse/Cargo.toml\"]\n",
     );
     let root_toml = "[workspace]\nmembers = [\"crates/lighthouse\"]\n\n[workspace.package]\nedition = \"2024\"\n";
     let member_toml = "[package]\nname = \"lighthouse\"\nversion = \"1.0.0\"\n";
@@ -226,10 +227,6 @@ fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepa
             ".",
             "--changelog",
             "false",
-            "--extra-git-asset",
-            "crates/lighthouse/Cargo.toml",
-            "--extra-git-asset",
-            "Cargo.lock",
         ])
         .assert()
         .success();
@@ -238,22 +235,11 @@ fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepa
         serde_json::json!(["pixi.toml", "crates/lighthouse/Cargo.toml", "Cargo.lock"])
     );
 
-    for prepare in [
-        vec!["ci", "bump-pixi", "--version=1.1.0"],
-        vec![
-            "ci",
-            "sync-cargo",
-            "--version=1.1.0",
-            "--cargo-toml=crates/lighthouse/Cargo.toml",
-            "--package=lighthouse",
-        ],
-    ] {
-        e2e.mise()
-            .current_dir(&src)
-            .args(prepare)
-            .assert()
-            .success();
-    }
+    e2e.mise()
+        .current_dir(&src)
+        .args(["ci", "bump-pixi", "--version=1.1.0"])
+        .assert()
+        .success();
     let read = |rel: &str| fs::read_to_string(src.join(rel)).unwrap();
     assert_eq!(read("pixi.toml"), pixi.replace("1.0.0", "1.1.0"));
     assert_eq!(read("Cargo.toml"), root_toml);

@@ -2,7 +2,7 @@ use color_eyre::eyre::{Result, WrapErr, bail, ensure, eyre};
 use std::fmt;
 
 use crate::manifest::set_string_keeping_format;
-use crate::types::{CargoVersion, Version};
+use crate::types::CargoVersion;
 
 pub enum CargoManifest {
     /// `[workspace]` without `[package]`: no version of its own.
@@ -69,17 +69,4 @@ pub fn bump_lock(
         .ok_or_else(|| eyre!("the local [[package]] {crate_name} has no version"))?;
     set_string_keeping_format(slot, &version.to_string())?;
     Ok(doc.to_string())
-}
-
-/// Sets the version of the local `[[package]]` entry named `crate_name`.
-pub fn bump_lock_of_named_crate(
-    cargo_lock: &str,
-    crate_name: &str,
-    version: &Version,
-) -> Result<String> {
-    bump_lock(
-        cargo_lock,
-        &CrateName(crate_name.to_owned()),
-        &CargoVersion::from(version),
-    )
 }

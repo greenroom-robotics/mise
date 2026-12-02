@@ -7,7 +7,6 @@ pub mod recipes_pr;
 pub mod recipes_upsert;
 pub mod release;
 pub mod siblings;
-pub mod sync_cargo;
 pub mod test;
 pub mod verify_siblings;
 mod yaml_block;
@@ -16,7 +15,6 @@ use build::Build;
 use bump_pixi::BumpPixi;
 use recipes_pr::RecipesPr;
 use release::Release;
-use sync_cargo::SyncCargo;
 use test::Test;
 use verify_siblings::VerifySiblings;
 
@@ -35,8 +33,6 @@ pub enum Ci {
     BumpPixi(BumpPixi),
     /// Callback invoked by semantic-release publish hook to open the recipes-repo PR. Not for direct use.
     RecipesPr(RecipesPr),
-    /// Sync Cargo.toml/Cargo.lock at explicit paths to a version.
-    SyncCargo(SyncCargo),
     /// Callback invoked by semantic-release prepare hook to check sibling path deps against their release tags. Not for direct use.
     VerifySiblings(VerifySiblings),
 }
@@ -49,7 +45,6 @@ impl Ci {
             Self::Release(c) => c.run(),
             Self::BumpPixi(c) => c.run(),
             Self::RecipesPr(c) => c.run(),
-            Self::SyncCargo(c) => c.run(),
             Self::VerifySiblings(c) => c.run(),
         }
     }
