@@ -67,7 +67,7 @@ fn static_version_mut<'d>(
 /// comments and literals whole skips any `version=` inside them. `version`
 /// must start a line or follow a character that cannot end a name or begin an
 /// attribute, so `self.version` and `my_version` are not it.
-const SETUP_PY_TOKEN: &str = r#"(?m)#[^\n]*|"""(?s:.*?)"""|'''(?s:.*?)'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|(?:^|[^.\w])version\s*=\s*(?:(?P<triple>"""|''')|"(?P<double>[^"\\\n]*)"|'(?P<single>[^'\\\n]*)')"#;
+const SETUP_PY_TOKEN: &str = r#"(?m)#[^\n]*|"""(?s:.*?)"""|'''(?s:.*?)'''|"(?:[^"\\\n]|\\(?s:.))*"|'(?:[^'\\\n]|\\(?s:.))*'|(?:^|[^.\w])version\s*=\s*(?:(?P<triple>"""|''')|"(?P<double>[^"\\\n]*)"|'(?P<single>[^'\\\n]*)')"#;
 
 static SETUP_PY_TOKENS: LazyLock<Result<Regex, regex::Error>> =
     LazyLock::new(|| Regex::new(SETUP_PY_TOKEN));

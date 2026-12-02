@@ -776,6 +776,8 @@ fn setup_py_version_lookalikes_are_left_alone() {
         "config.version='0.1'\n",
         "help = \"pass version='0.1' to pin\"\n",
         "doc = \"\"\"\nversion = \"0.1\"\n\"\"\"\n",
+        "D = 'abc \\\nversion=\"9\" def'\n",
+        "D = \"abc \\\nversion='9' def\"\n",
     ] {
         let setup_py = format!("{lookalike}setup(name=\"pkg\", version=\"1.0.0\")\n");
         assert_eq!(
