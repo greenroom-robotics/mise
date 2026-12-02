@@ -87,6 +87,8 @@ pub enum Manifest {
 pub struct PackageManifest {
     package: PackageSection,
     crate_source: CrateSource,
+    /// `[tool.mise].version-files`, relative to the manifest's directory.
+    listed_version_files: Vec<PathBuf>,
     /// Every dependency entry across [`DEP_TABLES`], in that order.
     deps: Vec<Dep>,
 }
@@ -126,6 +128,21 @@ struct ManifestRaw {
     /// and its errors can be attributed to that table by name.
     #[serde(default)]
     package: Option<toml::Value>,
+    #[serde(default)]
+    tool: ToolSection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ToolSection {
+    #[serde(default)]
+    mise: MiseSection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct MiseSection {
+    #[serde(default)]
+    version_files: Vec<PathBuf>,
 }
 
 /// Both identity keys are required: a `[package]` table that does not name and
@@ -171,6 +188,7 @@ impl Manifest {
                 Self::Package(PackageManifest {
                     package,
                     crate_source,
+                    listed_version_files: raw.tool.mise.version_files,
                     deps,
                 })
             }
@@ -328,6 +346,11 @@ impl PackageManifest {
     #[must_use]
     pub const fn crate_source(&self) -> &CrateSource {
         &self.crate_source
+    }
+
+    #[must_use]
+    pub fn listed_version_files(&self) -> &[PathBuf] {
+        &self.listed_version_files
     }
 
     /// Every dependency entry, across all of [`DEP_TABLES`].

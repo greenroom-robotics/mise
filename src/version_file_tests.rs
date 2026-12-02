@@ -399,3 +399,196 @@ fn a_pyproject_with_a_dynamic_version_is_an_error() {
     let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
     assert!(format!("{err:#}").contains("pyproject.toml"), "{err:#}");
 }
+
+fn listing(paths: &[&str]) -> String {
+    let quoted: Vec<String> = paths.iter().map(|p| format!("\"{p}\"")).collect();
+    pixi_toml(&format!(
+        "\n[tool.mise]\nversion-files = [{}]\n",
+        quoted.join(", ")
+    ))
+}
+
+const VIRTUAL_WORKSPACE: &str =
+    "[workspace]\nmembers = [\"crates/lighthouse\"]\n\n[workspace.package]\nedition = \"2024\"\n";
+const MEMBER_LOCK: &str =
+    "version = 3\n\n[[package]]\nname = \"lighthouse\"\nversion = \"1.0.0\"\n";
+
+#[test]
+fn a_listed_member_of_a_virtual_workspace_bumps_with_its_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    let manifest = format!(
+        "{}\n[package.build.backend]\nname = \"pixi-build-rattler-build\"\nversion = \"*\"\n",
+        listing(&["crates/lighthouse/Cargo.toml"])
+    );
+    write(tmp.path(), "pixi.toml", &manifest);
+    write(tmp.path(), "Cargo.toml", VIRTUAL_WORKSPACE);
+    write(tmp.path(), "Cargo.lock", MEMBER_LOCK);
+    write(
+        tmp.path(),
+        "crates/lighthouse/Cargo.toml",
+        &package_toml("lighthouse", "1.0.0"),
+    );
+
+    assert_eq!(
+        resolved_paths(&pixi),
+        vec![
+            pixi.clone(),
+            tmp.path().join("crates/lighthouse/Cargo.toml"),
+            tmp.path().join("Cargo.lock")
+        ]
+    );
+    bump(&pixi, "1.1.0").unwrap();
+    assert_eq!(read(tmp.path(), "Cargo.toml"), VIRTUAL_WORKSPACE);
+    assert_eq!(
+        read(tmp.path(), "crates/lighthouse/Cargo.toml"),
+        package_toml("lighthouse", "1.1.0")
+    );
+    assert_eq!(
+        read(tmp.path(), "Cargo.lock"),
+        MEMBER_LOCK.replace("1.0.0", "1.1.0")
+    );
+}
+
+#[test]
+fn listed_crates_sharing_a_lock_bump_both_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(
+        tmp.path(),
+        "pixi.toml",
+        &listing(&["foo/Cargo.toml", "other/Cargo.toml"]),
+    );
+    write(
+        tmp.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"foo\", \"other\"]\n",
+    );
+    write(tmp.path(), "Cargo.lock", LOCK);
+    write(tmp.path(), "foo/Cargo.toml", &package_toml("foo", "1.0.0"));
+    write(
+        tmp.path(),
+        "other/Cargo.toml",
+        &package_toml("other", "1.0.0"),
+    );
+
+    bump(&pixi, "2.0.0").unwrap();
+    assert_eq!(
+        lock_versions(&tmp.path().join("Cargo.lock")),
+        pairs(&[("foo", "2.0.0"), ("other", "2.0.0"), ("foo", "1.0.0")])
+    );
+}
+
+#[test]
+fn a_file_both_detected_and_listed_resolves_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(
+        tmp.path(),
+        "pixi.toml",
+        &listing(&["./Cargo.toml", "package.xml", "pixi.toml"]),
+    );
+    write(tmp.path(), "Cargo.toml", &package_toml("foo", "1.0.0"));
+    write(tmp.path(), "Cargo.lock", LOCK);
+    write(tmp.path(), "package.xml", PACKAGE_XML);
+    assert_eq!(
+        resolved_paths(&pixi),
+        vec![
+            pixi.clone(),
+            tmp.path().join("Cargo.toml"),
+            tmp.path().join("Cargo.lock"),
+            tmp.path().join("package.xml")
+        ]
+    );
+}
+
+#[test]
+fn a_listed_path_resolves_against_the_package_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pkg/pixi.toml");
+    write(
+        tmp.path(),
+        "pkg/pixi.toml",
+        &listing(&["../src/package.xml"]),
+    );
+    write(tmp.path(), "src/package.xml", PACKAGE_XML);
+    assert_eq!(
+        resolved_paths(&pixi),
+        vec![pixi.clone(), tmp.path().join("src/package.xml")]
+    );
+}
+
+#[test]
+fn a_listed_file_of_unknown_kind_is_an_error_at_resolve() {
+    for name in ["Cargo.lock", "version.txt"] {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "pixi.toml", &listing(&[name]));
+        write(tmp.path(), name, "1.0.0\n");
+        let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
+        assert!(format!("{err:#}").contains(name), "{err:#}");
+    }
+}
+
+#[test]
+fn a_listed_file_holding_no_version_is_an_error() {
+    for (name, body) in [
+        ("pyproject.toml", "[tool.ruff]\nline-length = 100\n"),
+        ("Cargo.toml", VIRTUAL_WORKSPACE),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "pixi.toml", &listing(&[name]));
+        write(tmp.path(), name, body);
+        let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
+        assert!(format!("{err:#}").contains(name), "{err:#}");
+    }
+}
+
+#[test]
+fn a_missing_listed_file_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "pixi.toml", &listing(&["setup.py"]));
+    let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
+    assert!(format!("{err:#}").contains("setup.py"), "{err:#}");
+}
+
+fn bump_setup_py(setup_py: &str, version: &str) -> color_eyre::eyre::Result<String> {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "pixi.toml", &listing(&["setup.py"]));
+    write(tmp.path(), "setup.py", setup_py);
+    bump(&tmp.path().join("pixi.toml"), version)?;
+    Ok(read(tmp.path(), "setup.py"))
+}
+
+#[test]
+fn setup_py_version_literal_is_replaced_keeping_its_quotes() {
+    let double = "from setuptools import setup\n\nsetup(\n    name=\"pkg\",\n    version=\"1.0.0\",\n    python_requires=\">=3.8\",\n)\n";
+    assert_eq!(
+        bump_setup_py(double, "2.0.0").unwrap(),
+        double.replace("version=\"1.0.0\"", "version=\"2.0.0\"")
+    );
+    let single = "setup(name='pkg', version = '1.0.0')\n";
+    assert_eq!(
+        bump_setup_py(single, "2.0.0-beta.3").unwrap(),
+        "setup(name='pkg', version = '2.0.0b3')\n"
+    );
+}
+
+#[test]
+fn setup_py_without_a_version_literal_fails_the_plan() {
+    let err = bump_setup_py("setup(name=\"pkg\", version=VERSION)\n", "2.0.0").unwrap_err();
+    assert!(format!("{err:#}").contains("setup.py"), "{err:#}");
+}
+
+#[test]
+fn setup_py_with_two_version_literals_leaves_every_file_untouched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = listing(&["setup.py"]);
+    let setup_py = "version = \"1.0.0\"\nsetup(name=\"pkg\", version=\"1.0.0\")\n";
+    write(tmp.path(), "pixi.toml", &manifest);
+    write(tmp.path(), "setup.py", setup_py);
+
+    let err = bump(&tmp.path().join("pixi.toml"), "2.0.0").unwrap_err();
+    assert!(format!("{err:#}").contains("setup.py"), "{err:#}");
+    assert_eq!(read(tmp.path(), "pixi.toml"), manifest);
+    assert_eq!(read(tmp.path(), "setup.py"), setup_py);
+}

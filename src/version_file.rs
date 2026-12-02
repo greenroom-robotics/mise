@@ -4,8 +4,9 @@ mod cargo;
 mod package_xml;
 mod python;
 
-use color_eyre::eyre::{Result, WrapErr, bail};
+use color_eyre::eyre::{Result, WrapErr, bail, ensure, eyre};
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,7 @@ pub enum VersionFile {
         crate_name: String,
     },
     PyProject(PathBuf),
+    SetupPy(PathBuf),
     PackageXml(PathBuf),
 }
 
@@ -37,6 +39,7 @@ impl VersionFile {
             | Self::CargoToml(path)
             | Self::CargoLock { path, .. }
             | Self::PyProject(path)
+            | Self::SetupPy(path)
             | Self::PackageXml(path) => path,
         }
     }
@@ -48,6 +51,7 @@ impl VersionFile {
             Self::Pixi(_) | Self::CargoToml(_) => set_package_version(body, version),
             Self::CargoLock { crate_name, .. } => cargo::bump_lock(body, crate_name, version),
             Self::PyProject(_) => python::bump_pyproject(body, &Pep440Version::from(version)),
+            Self::SetupPy(_) => python::bump_setup_py(body, &Pep440Version::from(version)),
             Self::PackageXml(_) => package_xml::bump(body, &RosVersion::from(version)),
         }
     }
@@ -58,11 +62,13 @@ impl VersionFile {
 pub struct VersionFiles(Vec<VersionFile>);
 
 impl VersionFiles {
-    /// The package's pixi.toml, the crate it builds, and a package.xml or a
-    /// statically versioned pyproject.toml beside the pixi.toml.
+    /// The package's pixi.toml, the crate it builds, a package.xml or a
+    /// statically versioned pyproject.toml beside the pixi.toml, and every
+    /// file its `[tool.mise] version-files` lists.
     pub fn resolve(pkg: &Package) -> Result<Self> {
         let mut files = Self(vec![VersionFile::Pixi(normalize(&pkg.manifest_path))]);
         files.extend(detected(pkg)?);
+        files.extend(listed(pkg)?);
         Ok(files)
     }
 
@@ -97,21 +103,65 @@ fn detected(pkg: &Package) -> Result<Vec<VersionFile>> {
     Ok(files)
 }
 
+/// Listed paths resolve against the package directory, and each must hold a
+/// version.
+fn listed(pkg: &Package) -> Result<Vec<VersionFile>> {
+    let mut files = Vec::new();
+    for rel in pkg.manifest.listed_version_files() {
+        let path = normalize(&pkg.dir.join(rel));
+        let found = Kind::of(&path)?.files_at(path.clone())?;
+        ensure!(
+            !found.is_empty(),
+            "{} is in [tool.mise] version-files of {} but is missing or holds no version",
+            path.display(),
+            pkg.manifest_path.display()
+        );
+        files.extend(found);
+    }
+    Ok(files)
+}
+
 /// A manifest format, named by its file name.
 #[derive(Debug, Clone, Copy)]
 enum Kind {
+    Pixi,
     CargoToml,
     PyProject,
+    SetupPy,
     PackageXml,
 }
 
 impl Kind {
+    const ALL: [Self; 5] = [
+        Self::Pixi,
+        Self::CargoToml,
+        Self::PyProject,
+        Self::SetupPy,
+        Self::PackageXml,
+    ];
+
     const fn file_name(self) -> &'static str {
         match self {
+            Self::Pixi => crate::consts::PIXI_TOML,
             Self::CargoToml => "Cargo.toml",
             Self::PyProject => "pyproject.toml",
+            Self::SetupPy => "setup.py",
             Self::PackageXml => "package.xml",
         }
+    }
+
+    fn of(path: &Path) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| path.file_name() == Some(OsStr::new(kind.file_name())))
+            .ok_or_else(|| {
+                let known: Vec<&str> = Self::ALL.iter().map(|kind| kind.file_name()).collect();
+                eyre!(
+                    "{} is not a version file this tool can bump; expected one of: {}",
+                    path.display(),
+                    known.join(", ")
+                )
+            })
     }
 
     /// The version files at `path`; none when it is missing or holds no
@@ -121,8 +171,10 @@ impl Kind {
             return Ok(Vec::new());
         }
         match self {
+            Self::Pixi => Ok(vec![VersionFile::Pixi(path)]),
             Self::CargoToml => crate_files(path),
             Self::PyProject => pyproject_files(path),
+            Self::SetupPy => Ok(vec![VersionFile::SetupPy(path)]),
             Self::PackageXml => Ok(vec![VersionFile::PackageXml(path)]),
         }
     }

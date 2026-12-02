@@ -32,4 +32,21 @@ cargo test
 cargo run -- --help
 ```
 
-See `~/Repositories/platform/docs/pixi.md` for the wider pixi workflow this fits into. Releases are cut by semantic-release; `mise ci release` also syncs `Cargo.toml` and `Cargo.lock` for packages that are crates.
+See `~/Repositories/platform/docs/pixi.md` for the wider pixi workflow this fits into. Releases are cut by semantic-release.
+
+## Version files
+
+A release writes the new version into every version file of a package and commits those same files. The package's `pixi.toml` is always one. These are found without configuration:
+
+- the crate that `[package.build]` builds: its `Cargo.toml` and its entry in the nearest `Cargo.lock`. A virtual workspace `Cargo.toml` is skipped.
+- a `package.xml` beside `pixi.toml`, set to `X.Y.Z` with any prerelease dropped.
+- a `pyproject.toml` beside `pixi.toml` with a static `[project].version` or `[tool.poetry].version`, set as a PEP 440 version (`1.2.0-alpha.3` becomes `1.2.0a3`). A version in `[project].dynamic` is an error.
+
+List any other files in `pixi.toml`, relative to its directory:
+
+```toml
+[tool.mise]
+version-files = ["crates/my-crate/Cargo.toml", "python/setup.py"]
+```
+
+A listed `Cargo.toml` brings its `Cargo.lock` entry with it. A `setup.py` must have exactly one `version="..."`.

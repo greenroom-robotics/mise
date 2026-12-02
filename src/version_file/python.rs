@@ -1,4 +1,6 @@
-use color_eyre::eyre::{Result, ensure};
+use color_eyre::eyre::{Result, bail, ensure};
+use regex::Regex;
+use std::ops::Range;
 
 use crate::types::Pep440Version;
 
@@ -54,4 +56,31 @@ fn static_version_mut<'d>(
         .chain(&["version"])
         .try_fold(doc, |item, key| item.as_table_like_mut()?.get_mut(key))
         .filter(|version| version.is_str())
+}
+
+/// A `version=` keyword or assignment whose value is a string literal; the
+/// literal's contents are group 1 or 2.
+const VERSION_LITERAL: &str = r#"\bversion\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')"#;
+
+/// Replaces the contents of the one `version=` string literal in a setup.py,
+/// keeping its quotes.
+pub fn bump_setup_py(setup_py: &str, version: &Pep440Version) -> Result<String> {
+    let literal = only_version_literal(setup_py)?;
+    super::splice(setup_py, literal, &version.to_string())
+}
+
+fn only_version_literal(setup_py: &str) -> Result<Range<usize>> {
+    let literals: Vec<Range<usize>> = Regex::new(VERSION_LITERAL)?
+        .captures_iter(setup_py)
+        .filter_map(|c| c.get(1).or_else(|| c.get(2)))
+        .map(|m| m.range())
+        .collect();
+    match literals.as_slice() {
+        [literal] => Ok(literal.clone()),
+        [] => bail!("no version= with a string literal"),
+        several => bail!(
+            "{} version= string literals; expected exactly one",
+            several.len()
+        ),
+    }
 }
