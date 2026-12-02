@@ -1,6 +1,7 @@
 use color_eyre::eyre::{Result, bail, ensure};
 use regex::Regex;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use crate::types::Pep440Version;
 
@@ -58,9 +59,15 @@ fn static_version_mut<'d>(
         .filter(|version| version.is_str())
 }
 
-/// A `version=` keyword or assignment whose value is a string literal; the
-/// literal's contents are group 1 or 2.
-const VERSION_LITERAL: &str = r#"\bversion\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)')"#;
+/// One token of a setup.py that matters to finding its version: a comment, a
+/// string literal, or `version=` and the string literal it is set to. Scanning
+/// comments and literals whole skips any `version=` inside them. `version`
+/// must start a line or follow a character that cannot end a name or begin an
+/// attribute, so `self.version` and `my_version` are not it.
+const SETUP_PY_TOKEN: &str = r#"(?m)#[^\n]*|"""(?s:.*?)"""|'''(?s:.*?)'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|(?:^|[^.\w])version\s*=\s*(?:(?P<triple>"""|''')|"(?P<double>[^"\\\n]*)"|'(?P<single>[^'\\\n]*)')"#;
+
+static SETUP_PY_TOKENS: LazyLock<Result<Regex, regex::Error>> =
+    LazyLock::new(|| Regex::new(SETUP_PY_TOKEN));
 
 /// Replaces the contents of the one `version=` string literal in a setup.py,
 /// keeping its quotes.
@@ -70,12 +77,7 @@ pub fn bump_setup_py(setup_py: &str, version: &Pep440Version) -> Result<String> 
 }
 
 pub fn only_version_literal(setup_py: &str) -> Result<Range<usize>> {
-    let literals: Vec<Range<usize>> = Regex::new(VERSION_LITERAL)?
-        .captures_iter(setup_py)
-        .filter_map(|c| c.get(1).or_else(|| c.get(2)))
-        .map(|m| m.range())
-        .collect();
-    match literals.as_slice() {
+    match version_literals(setup_py)?.as_slice() {
         [literal] => Ok(literal.clone()),
         [] => bail!("no version= with a string literal"),
         several => bail!(
@@ -83,4 +85,24 @@ pub fn only_version_literal(setup_py: &str) -> Result<Range<usize>> {
             several.len()
         ),
     }
+}
+
+/// The contents of every `version=` string literal outside comments and other
+/// string literals.
+fn version_literals(setup_py: &str) -> Result<Vec<Range<usize>>> {
+    let tokens = SETUP_PY_TOKENS.as_ref().map_err(Clone::clone)?;
+    let mut literals = Vec::new();
+    for token in tokens.captures_iter(setup_py) {
+        ensure!(
+            token.name("triple").is_none(),
+            "version= is a triple-quoted string literal, which cannot be bumped"
+        );
+        literals.extend(
+            token
+                .name("double")
+                .or_else(|| token.name("single"))
+                .map(|literal| literal.range()),
+        );
+    }
+    Ok(literals)
 }

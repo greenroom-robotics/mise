@@ -722,6 +722,31 @@ fn setup_py_version_literal_is_replaced_keeping_its_quotes() {
 }
 
 #[test]
+fn setup_py_version_lookalikes_are_left_alone() {
+    for lookalike in [
+        "# version = \"0.1\"\n",
+        "self.version = '0.1'\n",
+        "config.version='0.1'\n",
+        "help = \"pass version='0.1' to pin\"\n",
+        "doc = \"\"\"\nversion = \"0.1\"\n\"\"\"\n",
+    ] {
+        let setup_py = format!("{lookalike}setup(name=\"pkg\", version=\"1.0.0\")\n");
+        assert_eq!(
+            bump_setup_py(&setup_py, "2.0.0").unwrap(),
+            setup_py.replace("version=\"1.0.0\"", "version=\"2.0.0\""),
+            "{lookalike:?}"
+        );
+    }
+}
+
+#[test]
+fn setup_py_with_a_triple_quoted_version_fails_the_plan() {
+    let err =
+        bump_setup_py("setup(name=\"pkg\", version=\"\"\"1.0.0\"\"\")\n", "2.0.0").unwrap_err();
+    assert!(format!("{err:#}").contains("triple-quoted"), "{err:#}");
+}
+
+#[test]
 fn setup_py_without_a_version_literal_fails_the_plan() {
     let err = bump_setup_py("setup(name=\"pkg\", version=VERSION)\n", "2.0.0").unwrap_err();
     assert!(format!("{err:#}").contains("setup.py"), "{err:#}");
