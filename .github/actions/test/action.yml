@@ -31,9 +31,9 @@ inputs:
     required: false
     default: test-reports
   check-name:
-    description: Name of the rendered test-report check (kept distinct from the legacy deb path's "Test Report").
+    description: Name of the rendered test-report check.
     required: false
-    default: Test Report (pixi)
+    default: Test Report
   jobs:
     description: |
       Newline-separated `<env>:<task>` pairs to run per package, e.g.

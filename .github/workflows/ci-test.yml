@@ -534,7 +534,7 @@ jobs:
         if: always() && steps.reports.outputs.found == 'true'
         uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 #v3
         with:
-          name: 'Test Report (pixi): ${{ matrix.batch.name }}'
+          name: 'Test Report: ${{ matrix.batch.name }}'
           path: ${{ inputs.report-dir }}/**/*.xml
           reporter: java-junit
           fail-on-error: false
