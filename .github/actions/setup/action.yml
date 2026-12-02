@@ -81,8 +81,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
-      run: |
-        git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
+      run: python3 -I "${GITHUB_ACTION_PATH}/export_git_auth.py"
 
     - name: Install pixi channel grants
       if: inputs.skip-pixi != 'true'

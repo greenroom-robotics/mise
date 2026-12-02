@@ -23,6 +23,10 @@ Public action — call it directly from any workflow.
 # Do your work here, e.g. `pixi run --manifest-path "$MISE_MANIFEST" mise ci test`
 ```
 
+## Git auth
+
+For the rest of the job, git rewrites every `https://github.com/` URL to carry the App token. The rewrite is git environment config (`GIT_CONFIG_COUNT`, exported through `$GITHUB_ENV`), which needs git 2.31 or newer. It ends with the job, and nothing is written to `~/.gitconfig`. Tools that read only git's config files do not see it. cargo's default fetch backend is one of them, so set `CARGO_NET_GIT_FETCH_WITH_CLI=true` for cargo to fetch private git deps.
+
 ## Outputs
 
 - `gh-token` — the GitHub App token, reused for downstream `gh` calls

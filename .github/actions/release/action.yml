@@ -94,7 +94,7 @@ runs:
       run: yarn install --frozen-lockfile
 
     # Push the release commit/tag AS the App, not just labelled as it. Setup
-    # configures a global `url.insteadOf` rewrite that embeds the App token in
+    # exports a job-scoped `url.insteadOf` rewrite that embeds the App token in
     # every github.com URL, but the caller's checkout persisted the default
     # GITHUB_TOKEN in the remote's auth extraheader, and that Authorization
     # header shadows the rewritten URL's App token. Reset the extraheader so
