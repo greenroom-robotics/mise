@@ -1,7 +1,5 @@
 use color_eyre::eyre::{Result, WrapErr, bail, ensure, eyre};
-use std::path::{Path, PathBuf};
 
-use crate::manifest::normalize;
 use crate::types::Version;
 
 /// What a Cargo.toml declares.
@@ -37,22 +35,6 @@ fn crate_name(package: &toml::Value) -> Result<String> {
         .and_then(toml::Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| eyre!("no [package].name"))
-}
-
-/// The Cargo.lock nearest above `cargo_toml`, searching no further than the
-/// enclosing git repository root.
-pub fn nearest_lock(cargo_toml: &Path) -> Option<PathBuf> {
-    let abs = normalize(&std::path::absolute(cargo_toml).ok()?);
-    for dir in abs.ancestors().skip(1) {
-        let lock = dir.join("Cargo.lock");
-        if lock.is_file() {
-            return Some(lock);
-        }
-        if dir.join(".git").exists() {
-            return None;
-        }
-    }
-    None
 }
 
 /// Sets the version of the local `[[package]]` entry named `crate_name`.

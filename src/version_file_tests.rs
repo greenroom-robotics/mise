@@ -331,6 +331,27 @@ fn one_file_planned_twice_at_the_same_version_is_bumped_once() {
     );
 }
 
+/// `path` spelled relative to the cwd.
+fn relative_to_cwd(path: &Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap();
+    let up: PathBuf = cwd.components().skip(1).map(|_| "..").collect();
+    up.join(path.strip_prefix("/").unwrap())
+}
+
+#[test]
+fn one_file_reached_by_two_spellings_is_one_file_in_the_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    let err = BumpPlan::default()
+        .bump(&resolve(&pixi).unwrap(), &ver("2.0.0"))
+        .unwrap()
+        .bump(&resolve(&relative_to_cwd(&pixi)).unwrap(), &ver("3.0.0"))
+        .unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(msg.contains("2.0.0") && msg.contains("3.0.0"), "{msg}");
+}
+
 const PACKAGE_XML: &str = r#"<?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">

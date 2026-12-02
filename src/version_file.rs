@@ -17,24 +17,74 @@ use cargo::CargoManifest;
 
 pub use cargo::bump_lock as bump_cargo_lock;
 
+/// A file's absolute, lexically normalized path: one spelling per file, however
+/// it was reached.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct FilePath(PathBuf);
+
+impl FilePath {
+    fn new(path: &Path) -> Result<Self> {
+        let absolute =
+            std::path::absolute(path).with_context(|| format!("resolving {}", path.display()))?;
+        Ok(Self(normalize(&absolute)))
+    }
+
+    fn as_path(&self) -> &Path {
+        &self.0
+    }
+
+    fn dir(&self) -> &Path {
+        self.0.parent().unwrap_or(&self.0)
+    }
+
+    /// The file named `name` in this file's directory or the nearest
+    /// directory above it that has one, searching no higher than the
+    /// repository root.
+    fn nearest(&self, name: &str) -> Option<Self> {
+        let root = repo_root(self.dir());
+        self.dir()
+            .ancestors()
+            .take_while(|dir| dir.starts_with(root))
+            .map(|dir| dir.join(name))
+            .find(|path| path.is_file())
+            .map(Self)
+    }
+}
+
+impl std::ops::Deref for FilePath {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// The first of `dir` and the directories above it that holds `.git`, or the
+/// filesystem root when none does.
+fn repo_root(dir: &Path) -> &Path {
+    dir.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .or_else(|| dir.ancestors().last())
+        .unwrap_or(dir)
+}
+
 /// One file a release writes the new version into.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum VersionFile {
-    Pixi(PathBuf),
-    CargoToml(PathBuf),
+enum VersionFile {
+    Pixi(FilePath),
+    CargoToml(FilePath),
     /// The local `[[package]]` entry named `crate_name` in a Cargo.lock.
     CargoLock {
-        path: PathBuf,
+        path: FilePath,
         crate_name: String,
     },
-    PyProject(PathBuf),
-    SetupPy(PathBuf),
-    PackageXml(PathBuf),
+    PyProject(FilePath),
+    SetupPy(FilePath),
+    PackageXml(FilePath),
 }
 
 impl VersionFile {
-    #[must_use]
-    pub fn path(&self) -> &Path {
+    const fn path(&self) -> &FilePath {
         match self {
             Self::Pixi(path)
             | Self::CargoToml(path)
@@ -80,7 +130,7 @@ impl VersionFiles {
     /// statically versioned pyproject.toml beside the pixi.toml, and every
     /// file its `[tool.mise] version-files` lists.
     pub fn resolve(pkg: &Package) -> Result<Self> {
-        let mut files = Self(vec![VersionFile::Pixi(normalize(&pkg.manifest_path))]);
+        let mut files = Self(vec![VersionFile::Pixi(FilePath::new(&pkg.manifest_path)?)]);
         files.extend(detected(pkg)?);
         files.extend(listed(pkg)?);
         Ok(files)
@@ -91,7 +141,7 @@ impl VersionFiles {
         let mut seen = HashSet::new();
         self.0
             .iter()
-            .map(VersionFile::path)
+            .map(|file| file.path().as_path())
             .filter(move |path| seen.insert(*path))
     }
 
@@ -112,7 +162,7 @@ fn detected(pkg: &Package) -> Result<Vec<VersionFile>> {
         [Kind::PackageXml, Kind::PyProject].map(|kind| (kind, pkg.dir.join(kind.file_name())));
     let mut files = Vec::new();
     for (kind, path) in crate_manifest.into_iter().chain(beside) {
-        files.extend(kind.files_at(normalize(&path))?);
+        files.extend(kind.files_at(FilePath::new(&path)?)?);
     }
     Ok(files)
 }
@@ -122,7 +172,7 @@ fn detected(pkg: &Package) -> Result<Vec<VersionFile>> {
 fn listed(pkg: &Package) -> Result<Vec<VersionFile>> {
     let mut files = Vec::new();
     for rel in pkg.manifest.listed_version_files() {
-        let path = normalize(&pkg.dir.join(rel));
+        let path = FilePath::new(&pkg.dir.join(rel))?;
         let found = Kind::of(&path)?.files_at(path.clone())?;
         ensure!(
             !found.is_empty(),
@@ -180,7 +230,7 @@ impl Kind {
 
     /// The version files at `path`; none when it is missing or holds no
     /// version.
-    fn files_at(self, path: PathBuf) -> Result<Vec<VersionFile>> {
+    fn files_at(self, path: FilePath) -> Result<Vec<VersionFile>> {
         if !path.is_file() {
             return Ok(Vec::new());
         }
@@ -196,22 +246,24 @@ impl Kind {
 
 /// A crate's Cargo.toml and its entry in the nearest Cargo.lock; nothing for a
 /// virtual workspace.
-fn crate_files(cargo_toml: PathBuf) -> Result<Vec<VersionFile>> {
+fn crate_files(cargo_toml: FilePath) -> Result<Vec<VersionFile>> {
     let manifest = CargoManifest::parse(&read(&cargo_toml)?)
         .with_context(|| format!("parsing {}", cargo_toml.display()))?;
     let CargoManifest::Crate { name } = manifest else {
         return Ok(Vec::new());
     };
-    let lock = cargo::nearest_lock(&cargo_toml).map(|path| VersionFile::CargoLock {
-        path,
-        crate_name: name,
-    });
+    let lock = cargo_toml
+        .nearest("Cargo.lock")
+        .map(|path| VersionFile::CargoLock {
+            path,
+            crate_name: name,
+        });
     Ok(std::iter::once(VersionFile::CargoToml(cargo_toml))
         .chain(lock)
         .collect())
 }
 
-fn pyproject_files(pyproject: PathBuf) -> Result<Vec<VersionFile>> {
+fn pyproject_files(pyproject: FilePath) -> Result<Vec<VersionFile>> {
     let versioned = python::has_static_version(&read(&pyproject)?)
         .with_context(|| format!("parsing {}", pyproject.display()))?;
     Ok(versioned
@@ -223,7 +275,7 @@ fn pyproject_files(pyproject: PathBuf) -> Result<Vec<VersionFile>> {
 /// New contents for version files, all computed before any is written.
 #[derive(Debug, Default)]
 pub struct BumpPlan {
-    bodies: BTreeMap<PathBuf, String>,
+    bodies: BTreeMap<FilePath, String>,
     versions: BTreeMap<VersionFile, Version>,
 }
 
@@ -246,7 +298,7 @@ impl BumpPlan {
             return Ok(());
         }
         let bumped = file.bump(&self.planned_body(file.path())?, version)?;
-        self.bodies.insert(file.path().to_owned(), bumped);
+        self.bodies.insert(file.path().clone(), bumped);
         self.versions.insert(file.clone(), version.clone());
         Ok(())
     }
@@ -261,7 +313,7 @@ impl BumpPlan {
         }
     }
 
-    fn planned_body(&self, path: &Path) -> Result<String> {
+    fn planned_body(&self, path: &FilePath) -> Result<String> {
         self.bodies
             .get(path)
             .map_or_else(|| read(path), |body| Ok(body.clone()))
@@ -271,7 +323,7 @@ impl BumpPlan {
     pub fn apply(self) -> Result<Vec<PathBuf>> {
         self.bodies
             .into_iter()
-            .map(|(path, body)| {
+            .map(|(FilePath(path), body)| {
                 std::fs::write(&path, body)
                     .with_context(|| format!("writing {}", path.display()))?;
                 Ok(path)
