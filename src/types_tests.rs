@@ -267,6 +267,14 @@ fn ros_version_is_a_full_triple_without_prerelease() {
 }
 
 #[test]
+fn cargo_version_is_a_full_triple_with_its_prerelease() {
+    let cargo = |text: &str| CargoVersion::from(&Version::parse(text).unwrap()).to_string();
+    assert_eq!(cargo("1.0"), "1.0.0");
+    assert_eq!(cargo("1"), "1.0.0");
+    assert_eq!(cargo("1.2.3-alpha.4"), "1.2.3-alpha.4");
+}
+
+#[test]
 fn sha40_from_str_matches_new() {
     let s = "4bcfd421c52387b3f7872b23e60059e521176f35";
     assert_eq!(s.parse::<Sha40>().unwrap(), Sha40::new(s).unwrap());

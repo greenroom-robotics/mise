@@ -11,11 +11,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::manifest::{Package, normalize, set_package_version};
-use crate::types::{Pep440Version, RosVersion, Version};
-use cargo::CargoManifest;
+use crate::types::{CargoVersion, Pep440Version, RosVersion, Version};
+use cargo::{CargoManifest, CrateName};
 use serde::Deserialize;
 
-pub use cargo::bump_lock as bump_cargo_lock;
+pub use cargo::bump_lock_of_named_crate as bump_cargo_lock;
 
 /// A file's absolute, lexically normalized path: one spelling per file, however
 /// it was reached.
@@ -76,7 +76,7 @@ enum VersionFile {
     /// The local `[[package]]` entry named `crate_name` in a Cargo.lock.
     CargoLock {
         path: FilePath,
-        crate_name: String,
+        crate_name: CrateName,
     },
     PyProject(FilePath),
     SetupPy(FilePath),
@@ -99,8 +99,11 @@ impl VersionFile {
     /// format requires.
     fn bump(&self, body: &str, version: &Version) -> Result<String> {
         match self {
-            Self::Pixi(_) | Self::CargoToml(_) => set_package_version(body, version),
-            Self::CargoLock { crate_name, .. } => cargo::bump_lock(body, crate_name, version),
+            Self::Pixi(_) => set_package_version(body, version),
+            Self::CargoToml(_) => set_package_version(body, &CargoVersion::from(version)),
+            Self::CargoLock { crate_name, .. } => {
+                cargo::bump_lock(body, crate_name, &CargoVersion::from(version))
+            }
             Self::PyProject(_) => python::bump_pyproject(body, &Pep440Version::try_from(version)?),
             Self::SetupPy(_) => python::bump_setup_py(body, &Pep440Version::try_from(version)?),
             Self::PackageXml(_) => package_xml::bump(body, &RosVersion::from(version)),
@@ -327,7 +330,7 @@ fn crate_files(cargo_toml: FilePath, body: &str) -> Result<Found> {
 }
 
 /// A crate's Cargo.toml and its entry in the nearest Cargo.lock, if any.
-fn crate_and_lock(cargo_toml: FilePath, crate_name: String) -> Vec<VersionFile> {
+fn crate_and_lock(cargo_toml: FilePath, crate_name: CrateName) -> Vec<VersionFile> {
     let lock = cargo_toml
         .nearest("Cargo.lock")
         .map(|path| VersionFile::CargoLock { path, crate_name });

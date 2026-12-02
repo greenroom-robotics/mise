@@ -119,6 +119,23 @@ fn a_crate_beside_pixi_toml_bumps_cargo_toml_and_its_local_lock_entry() {
 }
 
 #[test]
+fn cargo_files_get_a_short_version_in_full() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "Cargo.toml", &package_toml("foo", "1.0.0"));
+    write(tmp.path(), "Cargo.lock", LOCK);
+
+    bump(&pixi, "2.1").unwrap();
+    assert_eq!(read(tmp.path(), "pixi.toml"), package_toml("pkg", "2.1"));
+    assert_eq!(read(tmp.path(), "Cargo.toml"), package_toml("foo", "2.1.0"));
+    assert_eq!(
+        lock_versions(&tmp.path().join("Cargo.lock")),
+        pairs(&[("foo", "2.1.0"), ("other", "1.0.0"), ("foo", "1.0.0")])
+    );
+}
+
+#[test]
 fn the_lock_is_found_at_an_ancestor_workspace_root() {
     let tmp = tempfile::tempdir().unwrap();
     let pixi = tmp.path().join("ws/pixi.toml");

@@ -350,6 +350,22 @@ impl fmt::Display for RosVersion {
     }
 }
 
+/// A [`Version`] as Cargo requires it: the full `X.Y.Z` and any prerelease.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoVersion(semver::Version);
+
+impl From<&Version> for CargoVersion {
+    fn from(version: &Version) -> Self {
+        Self(version.parsed.clone())
+    }
+}
+
+impl fmt::Display for CargoVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// Version-pin form for a rewritten sibling `path =` dep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SiblingPinStyle {

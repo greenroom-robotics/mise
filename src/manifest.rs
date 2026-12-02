@@ -13,6 +13,7 @@
 
 use color_eyre::eyre::{Result, WrapErr, bail, eyre};
 use serde::Deserialize;
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use crate::consts::PIXI_TOML;
@@ -704,7 +705,7 @@ pub fn discover_test_targets(
 /// Not pixi-specific:
 /// Cargo.toml has the same `[package] version` shape. Errors if there is no
 /// `[package]` table or it has no `version` key.
-pub fn set_package_version(toml_text: &str, version: &Version) -> Result<String> {
+pub fn set_package_version(toml_text: &str, version: &impl fmt::Display) -> Result<String> {
     let mut doc: toml_edit::DocumentMut = toml_text.parse().context("parsing TOML")?;
     let slot = doc
         .get_mut("package")
