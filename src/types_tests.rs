@@ -214,6 +214,42 @@ fn version_range_pin_caps_at_the_next_major() {
     );
 }
 
+fn pep440(text: &str) -> String {
+    Pep440Version::from(&Version::parse(text).unwrap()).to_string()
+}
+
+fn ros(text: &str) -> String {
+    RosVersion::from(&Version::parse(text).unwrap()).to_string()
+}
+
+#[test]
+fn pep440_keeps_a_release_as_written() {
+    assert_eq!(pep440("1.2.3"), "1.2.3");
+    assert_eq!(pep440("1.0"), "1.0");
+}
+
+#[test]
+fn pep440_maps_semantic_release_prereleases() {
+    assert_eq!(pep440("1.2.3-alpha.4"), "1.2.3a4");
+    assert_eq!(pep440("1.2.3-beta.2"), "1.2.3b2");
+    assert_eq!(pep440("1.2.3-rc.11"), "1.2.3rc11");
+    assert_eq!(pep440("1.2.3-alpha"), "1.2.3a0");
+}
+
+#[test]
+fn pep440_maps_any_other_prerelease_label_to_dev() {
+    assert_eq!(pep440("1.2.3-next.7"), "1.2.3.dev7");
+    assert_eq!(pep440("1.2.3-feat-x.2.5"), "1.2.3.dev5");
+    assert_eq!(pep440("1.2.3-next"), "1.2.3.dev0");
+}
+
+#[test]
+fn ros_version_is_a_full_triple_without_prerelease() {
+    assert_eq!(ros("1.2.3"), "1.2.3");
+    assert_eq!(ros("1.2.3-alpha.4"), "1.2.3");
+    assert_eq!(ros("1.0"), "1.0.0");
+}
+
 #[test]
 fn sha40_from_str_matches_new() {
     let s = "4bcfd421c52387b3f7872b23e60059e521176f35";

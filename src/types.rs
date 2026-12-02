@@ -268,6 +268,75 @@ impl Version {
     }
 }
 
+/// A [`Version`] spelled for PEP 440.
+///
+/// The release part stays as written. A prerelease of `alpha.N`, `beta.N` or
+/// `rc.N` becomes `aN`, `bN` or `rcN`, and any other label becomes `.devN`.
+/// `N` is the last prerelease identifier when it is numeric, otherwise 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pep440Version(String);
+
+impl From<&Version> for Pep440Version {
+    fn from(version: &Version) -> Self {
+        let release = version
+            .text
+            .split_once('-')
+            .map_or(version.text.as_str(), |(release, _)| release);
+        Self(format!(
+            "{release}{}",
+            pep440_prerelease(&version.parsed.pre)
+        ))
+    }
+}
+
+fn pep440_prerelease(pre: &semver::Prerelease) -> String {
+    if pre.is_empty() {
+        return String::new();
+    }
+    let identifiers: Vec<&str> = pre.as_str().split('.').collect();
+    let number = identifiers
+        .last()
+        .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or(&"0");
+    match identifiers.first() {
+        Some(&"alpha") => format!("a{number}"),
+        Some(&"beta") => format!("b{number}"),
+        Some(&"rc") => format!("rc{number}"),
+        _ => format!(".dev{number}"),
+    }
+}
+
+impl fmt::Display for Pep440Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A [`Version`] as REP 149 allows it: exactly `X.Y.Z`, any prerelease
+/// dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RosVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+}
+
+impl From<&Version> for RosVersion {
+    fn from(version: &Version) -> Self {
+        Self {
+            major: version.parsed.major,
+            minor: version.parsed.minor,
+            patch: version.parsed.patch,
+        }
+    }
+}
+
+impl fmt::Display for RosVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
 /// Version-pin form for a rewritten sibling `path =` dep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SiblingPinStyle {
