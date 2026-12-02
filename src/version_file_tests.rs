@@ -282,6 +282,55 @@ fn packages_sharing_a_lock_keep_both_bumps_in_one_plan() {
     );
 }
 
+/// `foo` builds the crate foo; `bar` lists foo's Cargo.toml as its own.
+fn two_packages_sharing_a_crate(root: &Path) {
+    write(root, "Cargo.lock", LOCK);
+    write(root, "foo/pixi.toml", &pixi_toml(""));
+    write(root, "foo/Cargo.toml", &package_toml("foo", "1.0.0"));
+    write(
+        root,
+        "bar/pixi.toml",
+        &format!(
+            "{}\n[tool.mise]\nversion-files = [\"../foo/Cargo.toml\"]\n",
+            package_toml("bar", "1.0.0")
+        ),
+    );
+}
+
+fn plan_both(root: &Path, foo: &str, bar: &str) -> color_eyre::eyre::Result<BumpPlan> {
+    BumpPlan::default()
+        .bump(&resolve(&root.join("foo/pixi.toml"))?, &ver(foo))?
+        .bump(&resolve(&root.join("bar/pixi.toml"))?, &ver(bar))
+}
+
+#[test]
+fn one_file_planned_at_two_versions_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    two_packages_sharing_a_crate(tmp.path());
+    let err = plan_both(tmp.path(), "2.0.0", "3.0.0").unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(msg.contains("foo/Cargo.toml"), "{msg}");
+    assert!(msg.contains("2.0.0") && msg.contains("3.0.0"), "{msg}");
+}
+
+#[test]
+fn one_file_planned_twice_at_the_same_version_is_bumped_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    two_packages_sharing_a_crate(tmp.path());
+    plan_both(tmp.path(), "2.0.0", "2.0.0")
+        .unwrap()
+        .apply()
+        .unwrap();
+    assert_eq!(
+        read(tmp.path(), "foo/Cargo.toml"),
+        package_toml("foo", "2.0.0")
+    );
+    assert_eq!(
+        lock_versions(&tmp.path().join("Cargo.lock")),
+        pairs(&[("foo", "2.0.0"), ("other", "1.0.0"), ("foo", "1.0.0")])
+    );
+}
+
 const PACKAGE_XML: &str = r#"<?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">

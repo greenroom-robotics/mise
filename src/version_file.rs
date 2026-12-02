@@ -7,6 +7,7 @@ mod python;
 use color_eyre::eyre::{Result, WrapErr, bail, ensure, eyre};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
+use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +18,7 @@ use cargo::CargoManifest;
 pub use cargo::bump_lock as bump_cargo_lock;
 
 /// One file a release writes the new version into.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum VersionFile {
     Pixi(PathBuf),
     CargoToml(PathBuf),
@@ -53,6 +54,19 @@ impl VersionFile {
             Self::PyProject(_) => python::bump_pyproject(body, &Pep440Version::from(version)),
             Self::SetupPy(_) => python::bump_setup_py(body, &Pep440Version::from(version)),
             Self::PackageXml(_) => package_xml::bump(body, &RosVersion::from(version)),
+        }
+    }
+}
+
+impl fmt::Display for VersionFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CargoLock { path, crate_name } => write!(f, "{} ({crate_name})", path.display()),
+            Self::Pixi(path)
+            | Self::CargoToml(path)
+            | Self::PyProject(path)
+            | Self::SetupPy(path)
+            | Self::PackageXml(path) => write!(f, "{}", path.display()),
         }
     }
 }
@@ -208,30 +222,54 @@ fn pyproject_files(pyproject: PathBuf) -> Result<Vec<VersionFile>> {
 
 /// New contents for version files, all computed before any is written.
 #[derive(Debug, Default)]
-pub struct BumpPlan(BTreeMap<PathBuf, String>);
+pub struct BumpPlan {
+    bodies: BTreeMap<PathBuf, String>,
+    versions: BTreeMap<VersionFile, Version>,
+}
 
 impl BumpPlan {
-    /// Adds each of `files` set to `version`. A path this plan already holds
-    /// is bumped on top of its planned contents, so files shared between
-    /// packages keep every bump.
+    /// Adds each of `files` set to `version`. A file already in the plan is
+    /// bumped on top of its planned contents, so packages sharing a Cargo.lock
+    /// keep each of their entries. Setting a file, or one Cargo.lock entry, to
+    /// two different versions is an error; setting it twice to one version
+    /// bumps it once.
     pub fn bump(mut self, files: &VersionFiles, version: &Version) -> Result<Self> {
         for file in &files.0 {
-            let path = file.path();
-            let body = match self.0.remove(path) {
-                Some(planned) => planned,
-                None => read(path)?,
-            };
-            let bumped = file
-                .bump(&body, version)
-                .with_context(|| format!("bumping {}", path.display()))?;
-            self.0.insert(path.to_owned(), bumped);
+            self.bump_file(file, version)
+                .with_context(|| format!("bumping {file}"))?;
         }
         Ok(self)
     }
 
+    fn bump_file(&mut self, file: &VersionFile, version: &Version) -> Result<()> {
+        if self.plans(file, version)? {
+            return Ok(());
+        }
+        let bumped = file.bump(&self.planned_body(file.path())?, version)?;
+        self.bodies.insert(file.path().to_owned(), bumped);
+        self.versions.insert(file.clone(), version.clone());
+        Ok(())
+    }
+
+    /// Whether `file` is already planned at `version`; planned at another
+    /// version is an error.
+    fn plans(&self, file: &VersionFile, version: &Version) -> Result<bool> {
+        match self.versions.get(file) {
+            None => Ok(false),
+            Some(planned) if planned == version => Ok(true),
+            Some(planned) => bail!("it would be set to both {planned} and {version}"),
+        }
+    }
+
+    fn planned_body(&self, path: &Path) -> Result<String> {
+        self.bodies
+            .get(path)
+            .map_or_else(|| read(path), |body| Ok(body.clone()))
+    }
+
     /// Writes every planned file and returns their paths.
     pub fn apply(self) -> Result<Vec<PathBuf>> {
-        self.0
+        self.bodies
             .into_iter()
             .map(|(path, body)| {
                 std::fs::write(&path, body)
