@@ -74,12 +74,13 @@ pub struct Release {
     /// Whether to create a GitHub release.
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     pub github_release: bool,
-    /// Extra path(s) to include in the release commit alongside pixi.toml,
-    /// committed and tagged in the same `chore(release)` commit. Repeatable.
+    /// Extra path(s) to include in the release commit alongside the package's
+    /// version files, committed and tagged in the same `chore(release)`
+    /// commit. Repeatable.
     #[arg(long)]
     pub extra_git_asset: Vec<String>,
     /// Extra shell command appended (with `&&`) to semantic-release's prepare
-    /// step, run after the pixi bump and before the release commit. The
+    /// step, run after the version-file bump and before the release commit. The
     /// `${nextRelease.version}` placeholder is available.
     #[arg(long)]
     pub extra_prepare_cmd: Option<String>,

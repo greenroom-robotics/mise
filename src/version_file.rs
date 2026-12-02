@@ -37,9 +37,9 @@ impl FilePath {
         self.0.parent().unwrap_or(&self.0)
     }
 
-    /// The file named `name` in this file's directory or the nearest
-    /// directory above it that has one, searching no higher than the
-    /// repository root.
+    /// The file named `name` in this file's directory or the closest
+    /// directory above it that has one, searching no higher than the first
+    /// directory that holds `.git`.
     fn nearest(&self, name: &str) -> Option<Self> {
         let root = repo_root(self.dir());
         self.dir()
@@ -152,7 +152,7 @@ impl fmt::Display for VersionFile {
 pub struct VersionFiles(Vec<VersionFile>);
 
 impl VersionFiles {
-    /// The package's pixi.toml, the crate it builds, a package.xml or a
+    /// The package's pixi.toml, the crate it builds, any package.xml and
     /// statically versioned pyproject.toml beside the pixi.toml, and every
     /// file its `[tool.mise] version-files` lists.
     pub fn resolve(pkg: &Package) -> Result<Self> {

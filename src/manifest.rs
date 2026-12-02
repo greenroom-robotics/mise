@@ -704,7 +704,7 @@ pub fn discover_test_targets(
 ///
 /// Not pixi-specific:
 /// Cargo.toml has the same `[package] version` shape. Errors if there is no
-/// `[package]` table or it has no `version` key.
+/// `[package]` table or its `version` is missing or not a string.
 pub fn set_package_version(toml_text: &str, version: &impl fmt::Display) -> Result<String> {
     let mut doc: toml_edit::DocumentMut = toml_text.parse().context("parsing TOML")?;
     let slot = doc

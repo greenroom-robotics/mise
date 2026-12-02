@@ -31,7 +31,7 @@ pub enum Ci {
     Build(Build),
     /// Run semantic-release for one or more pixi-native ROS packages.
     Release(Release),
-    /// Callback invoked by semantic-release prepare hook to write the new version into pixi.toml. Not for direct use.
+    /// Callback invoked by semantic-release prepare hook to write the new version into every version file of each package. Not for direct use.
     BumpPixi(BumpPixi),
     /// Callback invoked by semantic-release publish hook to open the recipes-repo PR. Not for direct use.
     RecipesPr(RecipesPr),

@@ -47,11 +47,11 @@ inputs:
     required: false
     default: ""
   extra-git-assets:
-    description: Space-separated extra path(s) to fold into the release commit alongside pixi.toml. Each becomes a --extra-git-asset flag.
+    description: Space-separated extra path(s) to fold into the release commit alongside the package's version files. Each becomes a --extra-git-asset flag.
     required: false
     default: ""
   extra-prepare-cmd:
-    description: Extra shell command appended to semantic-release's prepare step (after the pixi bump, before the release commit). `${nextRelease.version}` is available.
+    description: Extra shell command appended to semantic-release's prepare step (after the version-file bump, before the release commit). `${nextRelease.version}` is available.
     required: false
     default: ""
   lfs-packages:

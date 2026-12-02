@@ -6,8 +6,8 @@ use crate::version_file::{BumpPlan, VersionFiles};
 
 /// Writes the new version into every version file of each package.
 ///
-/// Every file is read and bumped in memory before any is written, so one bad
-/// file leaves all of them untouched.
+/// Every file is planned before any is written, so a file that cannot be
+/// bumped leaves them all untouched.
 #[derive(Args, Debug)]
 pub struct BumpPixi {
     /// New version, no leading 'v' (matches `${nextRelease.version}`).

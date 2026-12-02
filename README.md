@@ -32,15 +32,15 @@ cargo test
 cargo run -- --help
 ```
 
-See `~/Repositories/platform/docs/pixi.md` for the wider pixi workflow this fits into. Releases are cut by semantic-release.
+Releases are cut by semantic-release.
 
 ## Version files
 
-A release writes the new version into every version file of a package and commits those same files. The package's `pixi.toml` is always one. These are found without configuration:
+A release writes the new version into every version file of a package and commits the files it bumped. The package's `pixi.toml` is always one. These are found without configuration:
 
-- the crate that `[package.build]` builds: its `Cargo.toml` and its entry in the nearest `Cargo.lock`. A virtual workspace `Cargo.toml` is skipped.
+- the crate that `[package.build]` builds: its `Cargo.toml` and its entry in the closest `Cargo.lock` at or above it, searching no higher than the first directory that holds `.git`. Both get the full `X.Y.Z` and any prerelease. A virtual workspace `Cargo.toml` is skipped, and a version inherited from the workspace is an error.
 - a `package.xml` beside `pixi.toml`, set to `X.Y.Z` with any prerelease dropped.
-- a `pyproject.toml` beside `pixi.toml` with a static `[project].version` or `[tool.poetry].version`, set as a PEP 440 version (`1.2.0-alpha.3` becomes `1.2.0a3`). A version in `[project].dynamic` is an error.
+- a `pyproject.toml` beside `pixi.toml` with a static `[project].version` or `[tool.poetry].version`, set as a PEP 440 version (`1.2.0-alpha.3` becomes `1.2.0a3`, `1.2.0-next.1` becomes `1.2.0.dev1`). A prerelease other than `label` or `label.N` is an error, and so is a version in `[project].dynamic`.
 
 List any other files in `pixi.toml`, relative to its directory:
 
@@ -49,4 +49,6 @@ List any other files in `pixi.toml`, relative to its directory:
 version-files = ["crates/my-crate/Cargo.toml", "python/setup.py"]
 ```
 
-A listed `Cargo.toml` brings its `Cargo.lock` entry with it. A `setup.py` must have exactly one `version="..."`.
+Each must be a `Cargo.toml`, `pyproject.toml`, `setup.py` or `package.xml` inside the repository, and must hold a version. A listed `Cargo.toml` brings its `Cargo.lock` entry with it. A `setup.py` gets the same PEP 440 version as a `pyproject.toml`, and must have exactly one `version=` set to a single- or double-quoted string literal.
+
+Every version file must be inside the directory `mise ci release` runs from.
