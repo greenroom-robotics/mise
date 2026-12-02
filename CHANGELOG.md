@@ -1,3 +1,10 @@
+## [9.4.1](https://github.com/greenroom-robotics/mise/compare/mise@9.4.0...mise@9.4.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **setup:** keep the git token rewrite out of ~/.gitconfig ([#134](https://github.com/greenroom-robotics/mise/issues/134)) ([755b7e4](https://github.com/greenroom-robotics/mise/commit/755b7e42ecc45d0b04d7f9cdcaf031d5a96c1d33))
+
 ## [9.4.0](https://github.com/greenroom-robotics/mise/compare/mise@9.3.0...mise@9.4.0) (2026-12-02)
 
 
