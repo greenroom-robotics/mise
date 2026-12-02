@@ -663,6 +663,14 @@ impl TestTarget {
             .unwrap_or_else(|| Path::new(""))
     }
 
+    #[must_use]
+    pub fn package(&self) -> Option<&Package> {
+        match self {
+            Self::Package(pkg) => Some(pkg),
+            Self::WorkspaceOnly(_) => None,
+        }
+    }
+
     fn into_package(self) -> Option<Package> {
         match self {
             Self::Package(pkg) => Some(*pkg),
