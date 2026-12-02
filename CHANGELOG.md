@@ -1,3 +1,10 @@
+## [9.3.0](https://github.com/greenroom-robotics/mise/compare/mise@9.2.0...mise@9.3.0) (2026-12-02)
+
+
+### Features
+
+* bump every version file of a package from one plan ([#132](https://github.com/greenroom-robotics/mise/issues/132)) ([d7cccd1](https://github.com/greenroom-robotics/mise/commit/d7cccd1fc022269d0b7b971f1564690ff855c170))
+
 ## [9.2.0](https://github.com/greenroom-robotics/mise/compare/mise@9.1.1...mise@9.2.0) (2026-12-01)
 
 
