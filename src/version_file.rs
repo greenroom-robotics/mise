@@ -1,13 +1,16 @@
 //! The files that carry a package's version, and rewriting them to a new one.
 
 mod cargo;
+mod package_xml;
+mod python;
 
-use color_eyre::eyre::{Result, WrapErr};
+use color_eyre::eyre::{Result, WrapErr, bail};
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::manifest::{Package, normalize, set_package_version};
-use crate::types::Version;
+use crate::types::{Pep440Version, RosVersion, Version};
 use cargo::CargoManifest;
 
 pub use cargo::bump_lock as bump_cargo_lock;
@@ -22,20 +25,30 @@ pub enum VersionFile {
         path: PathBuf,
         crate_name: String,
     },
+    PyProject(PathBuf),
+    PackageXml(PathBuf),
 }
 
 impl VersionFile {
     #[must_use]
     pub fn path(&self) -> &Path {
         match self {
-            Self::Pixi(path) | Self::CargoToml(path) | Self::CargoLock { path, .. } => path,
+            Self::Pixi(path)
+            | Self::CargoToml(path)
+            | Self::CargoLock { path, .. }
+            | Self::PyProject(path)
+            | Self::PackageXml(path) => path,
         }
     }
 
+    /// `body` with its version set to `version`, spelled as this file's
+    /// format requires.
     fn bump(&self, body: &str, version: &Version) -> Result<String> {
         match self {
             Self::Pixi(_) | Self::CargoToml(_) => set_package_version(body, version),
             Self::CargoLock { crate_name, .. } => cargo::bump_lock(body, crate_name, version),
+            Self::PyProject(_) => python::bump_pyproject(body, &Pep440Version::from(version)),
+            Self::PackageXml(_) => package_xml::bump(body, &RosVersion::from(version)),
         }
     }
 }
@@ -45,7 +58,8 @@ impl VersionFile {
 pub struct VersionFiles(Vec<VersionFile>);
 
 impl VersionFiles {
-    /// The package's pixi.toml and the crate it builds, if any.
+    /// The package's pixi.toml, the crate it builds, and a package.xml or a
+    /// statically versioned pyproject.toml beside the pixi.toml.
     pub fn resolve(pkg: &Package) -> Result<Self> {
         let mut files = Self(vec![VersionFile::Pixi(normalize(&pkg.manifest_path))]);
         files.extend(detected(pkg)?);
@@ -71,14 +85,46 @@ impl VersionFiles {
 }
 
 fn detected(pkg: &Package) -> Result<Vec<VersionFile>> {
-    let Some(crate_dir) = pkg.crate_dir() else {
-        return Ok(Vec::new());
-    };
-    let cargo_toml = normalize(&crate_dir.join("Cargo.toml"));
-    if cargo_toml.is_file() {
-        crate_files(cargo_toml)
-    } else {
-        Ok(Vec::new())
+    let crate_manifest = pkg
+        .crate_dir()
+        .map(|dir| (Kind::CargoToml, dir.join(Kind::CargoToml.file_name())));
+    let beside =
+        [Kind::PackageXml, Kind::PyProject].map(|kind| (kind, pkg.dir.join(kind.file_name())));
+    let mut files = Vec::new();
+    for (kind, path) in crate_manifest.into_iter().chain(beside) {
+        files.extend(kind.files_at(normalize(&path))?);
+    }
+    Ok(files)
+}
+
+/// A manifest format, named by its file name.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    CargoToml,
+    PyProject,
+    PackageXml,
+}
+
+impl Kind {
+    const fn file_name(self) -> &'static str {
+        match self {
+            Self::CargoToml => "Cargo.toml",
+            Self::PyProject => "pyproject.toml",
+            Self::PackageXml => "package.xml",
+        }
+    }
+
+    /// The version files at `path`; none when it is missing or holds no
+    /// version.
+    fn files_at(self, path: PathBuf) -> Result<Vec<VersionFile>> {
+        if !path.is_file() {
+            return Ok(Vec::new());
+        }
+        match self {
+            Self::CargoToml => crate_files(path),
+            Self::PyProject => pyproject_files(path),
+            Self::PackageXml => Ok(vec![VersionFile::PackageXml(path)]),
+        }
     }
 }
 
@@ -96,6 +142,15 @@ fn crate_files(cargo_toml: PathBuf) -> Result<Vec<VersionFile>> {
     });
     Ok(std::iter::once(VersionFile::CargoToml(cargo_toml))
         .chain(lock)
+        .collect())
+}
+
+fn pyproject_files(pyproject: PathBuf) -> Result<Vec<VersionFile>> {
+    let versioned = python::has_static_version(&read(&pyproject)?)
+        .with_context(|| format!("parsing {}", pyproject.display()))?;
+    Ok(versioned
+        .then_some(VersionFile::PyProject(pyproject))
+        .into_iter()
         .collect())
 }
 
@@ -133,6 +188,14 @@ impl BumpPlan {
             })
             .collect()
     }
+}
+
+/// `body` with the bytes in `span` replaced by `text`.
+fn splice(body: &str, span: Range<usize>, text: &str) -> Result<String> {
+    let (Some(head), Some(tail)) = (body.get(..span.start), body.get(span.end..)) else {
+        bail!("{span:?} does not fall on character boundaries");
+    };
+    Ok(format!("{head}{text}{tail}"))
 }
 
 fn read(path: &Path) -> Result<String> {

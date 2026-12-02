@@ -281,3 +281,121 @@ fn packages_sharing_a_lock_keep_both_bumps_in_one_plan() {
         pairs(&[("foo", "2.0.0"), ("other", "3.0.0"), ("foo", "1.0.0")])
     );
 }
+
+const PACKAGE_XML: &str = r#"<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>pkg</name>
+  <!-- <version>9.9.9</version> -->
+  <version>1.0.0</version>
+  <description>Has a <version>nested</version> lookalike</description>
+  <depend version_gte="1.0.0">other</depend>
+  <export><version>7.7.7</version></export>
+</package>
+"#;
+
+#[test]
+fn a_package_xml_beside_pixi_toml_gets_only_its_version_text_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "package.xml", PACKAGE_XML);
+
+    assert_eq!(
+        resolved_paths(&pixi),
+        vec![pixi.clone(), tmp.path().join("package.xml")]
+    );
+    bump(&pixi, "2.1.0").unwrap();
+    assert_eq!(
+        read(tmp.path(), "package.xml"),
+        PACKAGE_XML.replace("<version>1.0.0</version>", "<version>2.1.0</version>")
+    );
+}
+
+#[test]
+fn a_package_xml_drops_the_prerelease() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "package.xml", PACKAGE_XML);
+    bump(&tmp.path().join("pixi.toml"), "2.1.0-alpha.3").unwrap();
+    assert!(read(tmp.path(), "package.xml").contains("\n  <version>2.1.0</version>\n"));
+    assert!(read(tmp.path(), "pixi.toml").contains("version = \"2.1.0-alpha.3\""));
+}
+
+#[test]
+fn a_package_xml_without_a_version_fails_the_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(
+        tmp.path(),
+        "package.xml",
+        "<package format=\"3\"><name>pkg</name></package>\n",
+    );
+    let err = bump(&tmp.path().join("pixi.toml"), "2.0.0").unwrap_err();
+    assert!(format!("{err:#}").contains("package.xml"), "{err:#}");
+    assert_eq!(read(tmp.path(), "pixi.toml"), pixi_toml(""));
+}
+
+const PYPROJECT: &str = r#"[project]
+name = "pkg"
+# kept
+version = "1.0.0"
+dependencies = ["other>=1.0.0"]
+"#;
+
+#[test]
+fn a_pyproject_with_a_static_version_is_bumped_in_pep440() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "pyproject.toml", PYPROJECT);
+
+    assert_eq!(
+        resolved_paths(&pixi),
+        vec![pixi.clone(), tmp.path().join("pyproject.toml")]
+    );
+    bump(&pixi, "2.0.0-rc.2").unwrap();
+    assert_eq!(
+        read(tmp.path(), "pyproject.toml"),
+        PYPROJECT.replace("version = \"1.0.0\"", "version = \"2.0.0rc2\"")
+    );
+}
+
+#[test]
+fn a_poetry_version_is_bumped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let poetry = "[tool.poetry]\nname = \"pkg\"\nversion = \"1.0.0\"\n";
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "pyproject.toml", poetry);
+    bump(&tmp.path().join("pixi.toml"), "2.0.0-alpha.1").unwrap();
+    assert_eq!(
+        read(tmp.path(), "pyproject.toml"),
+        poetry.replace("1.0.0", "2.0.0a1")
+    );
+}
+
+#[test]
+fn a_pyproject_without_a_version_is_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(
+        tmp.path(),
+        "pyproject.toml",
+        "[tool.ruff]\nline-length = 100\n",
+    );
+    assert_eq!(resolved_paths(&pixi), vec![pixi.clone()]);
+}
+
+#[test]
+fn a_pyproject_with_a_dynamic_version_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(
+        tmp.path(),
+        "pyproject.toml",
+        "[project]\nname = \"pkg\"\ndynamic = [\"version\"]\n",
+    );
+    let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
+    assert!(format!("{err:#}").contains("pyproject.toml"), "{err:#}");
+}

@@ -7,6 +7,7 @@ rust-version = "1.100"
 [dependencies]
 color-eyre = "0.6"
 clap = { version = "4", features = ["derive"] }
+quick-xml = "0.42"
 secrecy = "0.10.3"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
