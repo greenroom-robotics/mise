@@ -123,6 +123,11 @@ on:
         required: false
         type: string
         default: ""
+      name:
+        description: 'Prefix for this call''s batch names, and so its leg names, report artifacts and report checks (e.g. `docker` gives `docker-all` with `sequential`). Set it on each call when one workflow calls ci-test more than once, so their artifacts and checks stay distinct. Default "" leaves names unprefixed.'
+        required: false
+        type: string
+        default: ""
       mask-channels:
         description: Mask Azure container names in the log. Set false only in private repos.
         required: false
@@ -220,6 +225,7 @@ jobs:
           OUTSIDE: ${{ steps.outside.outputs.other }}
           EXCLUDE_PACKAGES: ${{ inputs.exclude-packages }}
           SEQUENTIAL: ${{ inputs.sequential }}
+          NAME: ${{ inputs.name }}
         run: |
           set -euo pipefail
           # Use the filtered set only when paths-filter actually ran; otherwise
@@ -242,10 +248,13 @@ jobs:
             '[$names[] | {name: ., dir: $dirs[.]}]')
           # Group packages into matrix rows: one batch per package, or a single
           # batch holding all of them with `sequential`. An empty set stays [].
-          batches=$(jq -cn --argjson p "$packages" --argjson seq "$SEQUENTIAL" '
-            if ($p | length) == 0 then []
-            elif $seq then [{name: "all", packages: $p}]
-            else [$p[] | {name, packages: [.]}] end')
+          # `name` prefixes every batch name, which the leg, artifact and
+          # report check names all derive from.
+          batches=$(jq -cn --argjson p "$packages" --argjson seq "$SEQUENTIAL" --arg prefix "$NAME" '
+            (if $prefix == "" then "" else $prefix + "-" end) as $pre
+            | if ($p | length) == 0 then []
+              elif $seq then [{name: ($pre + "all"), packages: $p}]
+              else [$p[] | {name: ($pre + .name), packages: [.]}] end')
           echo "batches=$batches" >> "$GITHUB_OUTPUT"
           echo "Batches: $batches"
 
