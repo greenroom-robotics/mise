@@ -498,8 +498,8 @@ jobs:
           EOF
 
       # Reports are namespaced per package under report-dir, so one shared dir
-      # is safe within a leg. The artifact name is per batch: every leg
-      # uploading the same name would conflict.
+      # is safe within a leg. The artifact is named per batch so legs don't
+      # each upload an indistinguishable `pixi-test-reports`.
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
