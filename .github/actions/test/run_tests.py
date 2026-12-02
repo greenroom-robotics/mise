@@ -5,12 +5,11 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from typing import NoReturn
-
-DEFAULT_PACKAGE_DIR = "packages"
 
 
 @dataclass(frozen=True)
@@ -82,40 +81,41 @@ def fail(message: str) -> NoReturn:
     sys.exit(1)
 
 
-def parse_package(entry: object) -> Package:
-    if not (
-        isinstance(entry, dict)
-        and entry.keys() == {"name", "dir"}
-        and all(isinstance(value, str) and value for value in entry.values())
-    ):
-        fail(f"each `packages` entry must be {{name, dir}} with non-empty strings, got {entry!r}")
-    return Package(entry["name"], entry["dir"])
+def unique_words(raw: str, input_name: str) -> tuple[str, ...]:
+    words = raw.split()
+    repeated = [word for word, count in Counter(words).items() if count > 1]
+    if repeated:
+        fail(f"`{input_name}` lists {' '.join(repeated)} more than once")
+    return tuple(words)
 
 
-def parse_packages(raw: str) -> tuple[Package, ...]:
-    try:
-        entries = json.loads(raw)
-    except json.JSONDecodeError as error:
-        fail(f"`packages` is not valid JSON: {error}")
-    if not isinstance(entries, list) or not entries:
-        fail(f"`packages` must be a non-empty JSON array, got {raw!r}")
-    packages = tuple(parse_package(entry) for entry in entries)
-    names = [package.name for package in packages]
-    if len(set(names)) != len(names):
-        fail(f"`packages` lists a package more than once: {' '.join(names)}")
-    return packages
+def parse_package_dirs(raw: str) -> tuple[str, ...]:
+    dirs = unique_words(raw, "package-dir")
+    if not dirs:
+        fail("`package-dir` is empty")
+    return dirs
 
 
-def single_target(package: str, package_dir: str) -> Target:
-    return Package(package, package_dir) if package else EveryPackage(package_dir)
+def dirs_holding(name: str, dirs: tuple[str, ...]) -> list[str]:
+    return [d for d in dirs if os.path.isfile(os.path.join(d, name, "pixi.toml"))]
 
 
-def parse_targets(packages: str, package: str, package_dir: str) -> tuple[Target, ...]:
-    if not packages:
-        return (single_target(package, package_dir or DEFAULT_PACKAGE_DIR),)
-    if package or package_dir:
-        fail("`packages` names each package's dir itself; drop `package` and `package-dir`")
-    return parse_packages(packages)
+def resolve(name: str, dirs: tuple[str, ...]) -> Package:
+    match dirs_holding(name, dirs):
+        case [package_dir]:
+            return Package(name, package_dir)
+        case []:
+            fail(f"package {name!r} not found under {' or '.join(dirs)}")
+        case found:
+            fail(f"package {name!r} found under {' and '.join(found)}; names must be unique")
+
+
+def parse_targets(package: str, package_dir: str) -> tuple[Target, ...]:
+    dirs = parse_package_dirs(package_dir)
+    names = unique_words(package, "package")
+    if not names:
+        return tuple(EveryPackage(d) for d in dirs)
+    return tuple(resolve(name, dirs) for name in names)
 
 
 def parse_concurrency(raw: str) -> int:
@@ -220,9 +220,7 @@ def report(outcomes: list[Outcome]) -> None:
 
 
 def main() -> None:
-    targets = parse_targets(
-        os.environ["PACKAGES"], os.environ["PACKAGE"], os.environ["PACKAGE_DIR"]
-    )
+    targets = parse_targets(os.environ["PACKAGE"], os.environ["PACKAGE_DIR"])
     concurrency = parse_concurrency(os.environ["CONCURRENCY"])
     report(run_all(load_ci_test(), targets, concurrency))
 

@@ -18,20 +18,16 @@ inputs:
   azure-subscription-id:
     description: AZURE_SUBSCRIPTION_ID for the channel storage account.
     required: true
-  packages:
-    description: 'JSON array of the packages to test, each `{"name": ..., "dir": ...}` with `dir` the package-dir it sits under, e.g. `[{"name": "foo", "dir": "libs"}]`. Each package runs as its own `mise ci test`, all of them run even when one fails, and a per-package summary decides the step. Replaces `package` and `package-dir`, so setting either alongside it is an error. Default "" tests per `package` and `package-dir`.'
-    required: false
-    default: ""
   package:
-    description: Single package to test (default - all packages under package-dir). Not allowed with `packages`.
+    description: 'Packages to test, whitespace-separated (space or newline), e.g. `foo` or `foo bar`. Each must have a `<dir>/<name>/pixi.toml` under exactly one `package-dir`, and runs as its own `mise ci test`. Every package runs even when one fails, and a per-package summary decides the step. Default "" tests every package under each `package-dir`.'
     required: false
     default: ""
   package-dir:
-    description: Directory containing per-package pixi workspaces (default `packages`). Not allowed with `packages`.
+    description: 'Directories holding per-package pixi workspaces, whitespace-separated (space or newline), e.g. `packages` or `libs projects/foo`.'
     required: false
-    default: ""
+    default: packages
   concurrency:
-    description: 'How many of `packages` run at once. At 1 (the default) they run one at a time and each log streams live; above 1 each package''s log is printed when it finishes.'
+    description: 'How many `mise ci test` runs go at once. At 1 (the default) they run one at a time and each log streams live; above 1 each log is printed when its run finishes.'
     required: false
     default: "1"
   report-dir:
@@ -84,7 +80,6 @@ runs:
     - name: Run mise ci test
       shell: bash
       env:
-        PACKAGES: ${{ inputs.packages }}
         PACKAGE: ${{ inputs.package }}
         PACKAGE_DIR: ${{ inputs.package-dir }}
         CONCURRENCY: ${{ inputs.concurrency }}

@@ -25,19 +25,20 @@ jobs:
 
 That's the whole workflow. Add `package` or `package-dir` inputs to filter or rename defaults, `report-dir` to change where JUnit XML is collected, or `artifact-name` and `check-name` to rename the uploaded artifact and the rendered report check.
 
-### Testing a set of packages
+### Testing several packages
 
-To test packages from more than one dir, or to get a pass/fail row per package, list them in `packages` as a JSON array of `{"name", "dir"}` objects. It replaces `package` and `package-dir`:
+`package` takes one or more package names and `package-dir` one or more dirs, both whitespace-separated (space or newline). Each name must have a `<dir>/<name>/pixi.toml` under exactly one of the dirs:
 
 ```yaml
       - uses: greenroom-robotics/mise/.github/actions/test@v9
         with:
-          packages: '[{"name": "foo", "dir": "libs"}, {"name": "bar", "dir": "packages"}]'
+          package: foo bar
+          package-dir: libs packages
           concurrency: 2
           # ...secrets as above
 ```
 
-Each package runs as its own `mise ci test`, and every package runs even when one fails. The step summary gets a per-package result table, and the step fails at the end listing the failed packages. With `concurrency` at 1 (the default) packages run one at a time and each log streams live, so a job killed by its timeout keeps its log. Above 1 they run side by side and each log is printed when that package finishes.
+Each package runs as its own `mise ci test`, and every package runs even when one fails. With `package` empty, each dir gets one `mise ci test` over every package under it. The step summary gets a result table with one row per run, and the step fails at the end listing the failed runs. With `concurrency` at 1 (the default) the runs go one at a time and each log streams live, so a job killed by its timeout keeps its log. Above 1 they run side by side and each log is printed when its run finishes.
 
 ### Running multiple environments
 
