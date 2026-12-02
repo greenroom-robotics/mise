@@ -1,15 +1,13 @@
 use clap::Args;
-use color_eyre::eyre::WrapErr;
 use std::path::PathBuf;
 
-use super::sync_cargo::sync_package;
 use crate::manifest::Package;
+use crate::version_file::{BumpPlan, VersionFiles};
 
-/// Writes the new version into each package's pixi.toml [package] section.
+/// Writes the new version into every version file of each package.
 ///
-/// A package that is also a crate gets its Cargo.toml and Cargo.lock bumped
-/// too. All pixi manifests are read and validated before any is written, so a
-/// bad pixi.toml path leaves every file untouched.
+/// Every file is read and bumped in memory before any is written, so one bad
+/// file leaves all of them untouched.
 #[derive(Args, Debug)]
 pub struct BumpPixi {
     /// New version, no leading 'v' (matches `${nextRelease.version}`).
@@ -22,29 +20,19 @@ pub struct BumpPixi {
 
 impl BumpPixi {
     pub fn run(self) -> color_eyre::eyre::Result<()> {
-        let bumped = self
-            .pixi_toml
-            .iter()
-            .map(|path| {
-                let body = std::fs::read_to_string(path)
-                    .with_context(|| format!("reading {}", path.display()))?;
-                let new_body = crate::manifest::set_package_version(&body, &self.version)
-                    .with_context(|| format!("bumping {}", path.display()))?;
-                Ok((path, new_body))
-            })
-            .collect::<color_eyre::eyre::Result<Vec<_>>>()?;
-        for (path, new_body) in bumped {
-            std::fs::write(path, new_body)
-                .with_context(|| format!("writing {}", path.display()))?;
+        for path in self.plan()?.apply()? {
             println!("Bumped {} to version {}", path.display(), self.version);
-            let Some(crate_dir) = Package::read(path)?.crate_dir() else {
-                continue;
-            };
-            for synced in sync_package(&crate_dir, &self.version)? {
-                println!("Bumped {} to version {}", synced.display(), self.version);
-            }
         }
         Ok(())
+    }
+
+    fn plan(&self) -> color_eyre::eyre::Result<BumpPlan> {
+        self.pixi_toml
+            .iter()
+            .try_fold(BumpPlan::default(), |plan, pixi_toml| {
+                let files = VersionFiles::resolve(&Package::read(pixi_toml)?)?;
+                plan.bump(&files, &self.version)
+            })
     }
 }
 

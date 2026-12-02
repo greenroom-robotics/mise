@@ -7,3 +7,4 @@ pub mod manifest;
 pub mod process;
 pub mod secret;
 pub mod types;
+pub mod version_file;

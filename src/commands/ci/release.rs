@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use super::sync_cargo::{cargo_files, sync_package};
+use crate::consts::PIXI_TOML;
 use crate::manifest::Package;
 use crate::types::{PackageName, ReleaseTag, Version};
+use crate::version_file::{BumpPlan, VersionFiles};
 
 const RECORD_PLUGIN: &str = include_str!("record_release.js");
 
@@ -212,6 +213,53 @@ fn read_recorded<'p>(
     Ok(out)
 }
 
+/// Every version file of each released package, bumped to its recorded
+/// version.
+fn plan_version_bumps(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<BumpPlan> {
+    releases
+        .iter()
+        .try_fold(BumpPlan::default(), |plan, (pkg, rel)| {
+            plan.bump(&VersionFiles::resolve(pkg)?, &rel.version)
+        })
+}
+
+/// Prepends each released package's notes to the CHANGELOG.md beside it.
+fn prepend_changelogs(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<Vec<PathBuf>> {
+    releases
+        .iter()
+        .map(|(pkg, rel)| {
+            let changelog = pkg.dir.join("CHANGELOG.md");
+            let existing = std::fs::read_to_string(&changelog).unwrap_or_default();
+            std::fs::write(&changelog, prepend_changelog(&existing, &rel.notes))
+                .with_context(|| format!("writing {}", changelog.display()))?;
+            Ok(changelog)
+        })
+        .collect()
+}
+
+/// The `**/pixi.toml` glob plus every other version file of the package at
+/// `pixi`, cwd-relative.
+fn version_file_assets(pixi: &Path) -> color_eyre::eyre::Result<Vec<String>> {
+    let files = VersionFiles::resolve(&Package::read(pixi)?)?;
+    let others = files
+        .paths()
+        .filter(|path| !path.ends_with(PIXI_TOML))
+        .map(|path| cwd_relative(&absolute(path)).to_string_lossy().into_owned());
+    Ok(std::iter::once(format!("**/{PIXI_TOML}"))
+        .chain(others)
+        .collect())
+}
+
+/// Stages `files`, commits, and pushes the commit to the release branch.
+fn commit_and_push(files: &[PathBuf], message: &str) -> color_eyre::eyre::Result<()> {
+    let mut add = vec!["add".to_string(), "--".to_string()];
+    add.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
+    crate::process::git(&add)?;
+    crate::process::git(&["commit", "--quiet", "-m", message])?;
+    let refspec = format!("HEAD:refs/heads/{}", release_branch()?);
+    crate::process::git(&["push", "origin", &refspec])
+}
+
 /// Merge a `workspaces` array into the root package.json, creating a minimal
 /// one if absent.
 fn ensure_root_workspaces(
@@ -314,35 +362,14 @@ impl Release {
     }
 
     fn commit_release(&self, releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<()> {
-        let mut files: Vec<PathBuf> = Vec::new();
-        for (pkg, rel) in releases {
-            let body = std::fs::read_to_string(&pkg.manifest_path)
-                .with_context(|| format!("reading {}", pkg.manifest_path.display()))?;
-            let bumped = crate::manifest::set_package_version(&body, &rel.version)
-                .with_context(|| format!("bumping {}", pkg.manifest_path.display()))?;
-            std::fs::write(&pkg.manifest_path, bumped)?;
-            files.push(pkg.manifest_path.clone());
-            if let Some(crate_dir) = pkg.crate_dir() {
-                files.extend(sync_package(&crate_dir, &rel.version)?);
-            }
-            if self.changelog {
-                let changelog = pkg.dir.join("CHANGELOG.md");
-                let existing = std::fs::read_to_string(&changelog).unwrap_or_default();
-                std::fs::write(&changelog, prepend_changelog(&existing, &rel.notes))?;
-                files.push(changelog);
-            }
+        let mut files = plan_version_bumps(releases)?.apply()?;
+        if self.changelog {
+            files.extend(prepend_changelogs(releases)?);
         }
         let names: Vec<PackageName> = releases.iter().map(|(p, _)| p.identity().name).collect();
         let subjects: Vec<(&PackageName, &Recorded)> =
             names.iter().zip(releases.iter().map(|(_, r)| r)).collect();
-        let message = release_commit_message(&subjects);
-
-        let mut add = vec!["add".to_string(), "--".to_string()];
-        add.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
-        crate::process::git(&add)?;
-        crate::process::git(&["commit", "--quiet", "-m", &message])?;
-        let refspec = format!("HEAD:refs/heads/{}", release_branch()?);
-        crate::process::git(&["push", "origin", &refspec])
+        commit_and_push(&files, &release_commit_message(&subjects))
     }
 
     fn publish_cmd(&self, abs_pkgdir: &Path, pkg_name: &PackageName) -> String {
@@ -429,14 +456,7 @@ impl Release {
         if self.changelog {
             assets.push("CHANGELOG.md".to_string());
         }
-        assets.push("**/pixi.toml".to_string());
-        if let Some(crate_dir) = Package::read(pixi)?.crate_dir() {
-            assets.extend(
-                cargo_files(&crate_dir)?
-                    .iter()
-                    .map(|p| cwd_relative(&absolute(p)).to_string_lossy().into_owned()),
-            );
-        }
+        assets.extend(version_file_assets(pixi)?);
         assets.extend(self.extra_git_asset.iter().cloned());
         // Names the package in the commit subject; otherwise matches
         // @semantic-release/git's default message.
