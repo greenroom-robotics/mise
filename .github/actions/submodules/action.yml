@@ -1,0 +1,41 @@
+name: Fetch git submodules
+description: 'Init the repo''s git submodules (recursively, depth 1), authenticated with a GitHub App installation token so private org submodules work whatever URL form .gitmodules uses.'
+author: Greenroom Robotics
+
+inputs:
+  gh-app-client-id:
+    description: GitHub App client id used to mint an installation token that can read the org's private submodules.
+    required: true
+  gh-app-private-key:
+    description: GitHub App private key (PEM) corresponding to gh-app-client-id.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # checkout's own `submodules:` input authenticates with GITHUB_TOKEN,
+    # which is scoped to the calling repo — a private org submodule 404s.
+    # Mint the GH App installation token (org-wide) and fetch them ourselves.
+    - name: Generate GitHub App token
+      id: app-token
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+      with:
+        client-id: ${{ inputs.gh-app-client-id }}
+        private-key: ${{ inputs.gh-app-private-key }}
+        owner: ${{ github.repository_owner }}
+
+    - name: Fetch submodules
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: |
+        set -euo pipefail
+        # Map both remote forms straight to the token URL — git applies
+        # insteadOf once (no chaining), so ssh→https would miss a second rule.
+        # Must be --global: `submodule update` clones in fresh directories
+        # that never read the parent repo's local config.
+        key="url.https://x-access-token:${GH_TOKEN}@github.com/.insteadOf"
+        git config --global "$key" "https://github.com/"
+        git config --global --add "$key" "git@github.com:"
+        git submodule update --init --recursive --depth=1
+        git config --global --unset-all "$key"
