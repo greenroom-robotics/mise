@@ -424,6 +424,46 @@ fn a_sibling_whose_version_is_unreadable_fails_the_sweep_loudly() {
     assert!(msg.contains("epoch"), "got: {msg}");
 }
 
+fn make_pkg_with_mise_table(root: &Path, name: &str, mise_table: &str) {
+    let pkg = root.join(name);
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(
+        pkg.join("pixi.toml"),
+        format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n\n[tool.mise]\n{mise_table}"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_sibling_with_a_malformed_mise_table_is_fatal_to_the_sweep() {
+    let tmp = TempDir::new().unwrap();
+    make_pkg(tmp.path(), "alpha");
+    make_pkg_with_mise_table(tmp.path(), "listed", "version-files = \"Cargo.toml\"\n");
+    let msg = format!("{:#}", discover(tmp.path(), None).unwrap_err());
+    assert!(msg.contains("listed"), "got: {msg}");
+    assert!(msg.contains("[tool.mise]"), "got: {msg}");
+}
+
+#[test]
+fn a_misspelled_mise_key_is_fatal_to_the_sweep() {
+    for key in ["version_files", "version-file"] {
+        let tmp = TempDir::new().unwrap();
+        make_pkg(tmp.path(), "alpha");
+        make_pkg_with_mise_table(tmp.path(), "listed", &format!("{key} = [\"Cargo.toml\"]\n"));
+        let msg = format!("{:#}", discover(tmp.path(), None).unwrap_err());
+        assert!(msg.contains(key), "got: {msg}");
+    }
+}
+
+#[test]
+fn another_tools_table_is_not_read() {
+    let manifest = PackageManifest::parse(
+        "[package]\nname = \"x\"\nversion = \"1.0.0\"\n\n[tool.other]\nversion_files = 1\n",
+    )
+    .unwrap();
+    assert_eq!(manifest.listed_version_files().len(), 0);
+}
+
 #[test]
 fn discover_with_a_filter_still_reports_a_malformed_manifest() {
     // An explicit request is answered or refused — never silently empty.

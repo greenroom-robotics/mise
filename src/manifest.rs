@@ -128,21 +128,26 @@ struct ManifestRaw {
     /// and its errors can be attributed to that table by name.
     #[serde(default)]
     package: Option<toml::Value>,
-    #[serde(default)]
-    tool: ToolSection,
 }
 
+/// `[tool.mise]`, which only this tool reads, so an unknown key in it is a
+/// typo rather than another tool's setting.
 #[derive(Debug, Default, Deserialize)]
-struct ToolSection {
-    #[serde(default)]
-    mise: MiseSection,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct MiseSection {
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct MiseTable {
     #[serde(default)]
     version_files: Vec<PathBuf>,
+}
+
+impl MiseTable {
+    fn parse(manifest: &toml::Value) -> Result<Self> {
+        manifest
+            .get("tool")
+            .and_then(|tool| tool.get("mise"))
+            .cloned()
+            .map_or_else(|| Ok(Self::default()), toml::Value::try_into)
+            .context("[tool.mise]")
+    }
 }
 
 /// Both identity keys are required: a `[package]` table that does not name and
@@ -179,6 +184,7 @@ impl Manifest {
     pub fn parse(text: &str) -> Result<Self> {
         let value: toml::Value = toml::from_str(text)?;
         let deps = collect_deps(&value)?;
+        let mise = MiseTable::parse(&value);
         let raw: ManifestRaw = value.try_into()?;
         Ok(match raw.package {
             None => Self::WorkspaceOnly,
@@ -188,7 +194,7 @@ impl Manifest {
                 Self::Package(PackageManifest {
                     package,
                     crate_source,
-                    listed_version_files: raw.tool.mise.version_files,
+                    listed_version_files: mise?.version_files,
                     deps,
                 })
             }
@@ -450,6 +456,12 @@ enum Candidate {
         path: PathBuf,
         error: color_eyre::eyre::Report,
     },
+    /// Declares a `[package]` whose `[tool.mise]` this tool cannot read. That
+    /// table is only for this tool, so it is fatal even in a tolerant sweep.
+    UnreadableMiseTable {
+        path: PathBuf,
+        error: color_eyre::eyre::Report,
+    },
 }
 
 impl Candidate {
@@ -474,6 +486,8 @@ impl Candidate {
                 let path = manifest_path.to_path_buf();
                 if declares_unreadable_identity(&text) {
                     Self::UnreadableIdentity { path, error }
+                } else if declares_unreadable_mise_table(&text) {
+                    Self::UnreadableMiseTable { path, error }
                 } else {
                     Self::Unusable { path, error }
                 }
@@ -498,6 +512,11 @@ impl Candidate {
             }
             Self::UnreadableIdentity { path, error } => Err(error.wrap_err(format!(
                 "{} declares a package this tool cannot identify; it would have been \
+                 skipped and never built",
+                path.display()
+            ))),
+            Self::UnreadableMiseTable { path, error } => Err(error.wrap_err(format!(
+                "{} declares a package with an invalid [tool.mise]; it would have been \
                  skipped and never built",
                 path.display()
             ))),
@@ -529,6 +548,14 @@ fn declares_unreadable_identity(text: &str) -> bool {
     };
     unreadable("name", |s| PackageName::new(s).is_ok())
         || unreadable("version", |s| Version::parse(s).is_ok())
+}
+
+/// Whether `text` is valid TOML declaring a `[package]` table and a
+/// `[tool.mise]` that does not parse.
+fn declares_unreadable_mise_table(text: &str) -> bool {
+    toml::from_str::<toml::Value>(text).is_ok_and(|value| {
+        value.get("package").is_some_and(toml::Value::is_table) && MiseTable::parse(&value).is_err()
+    })
 }
 
 /// Discover per-package pixi workspaces under `package_dir`, parsing each
