@@ -612,9 +612,6 @@ fn set_package_version_keeps_the_quotes_and_comment_of_the_version() {
     }
 }
 
-/// `set_package_version` is shared with `ci sync-cargo`: Cargo.toml has the
-/// same `[package] version` shape, and the lookalike dependency version lines
-/// must not move.
 #[test]
 fn set_package_version_bumps_only_the_package_version_in_cargo_toml() {
     let before = r#"[package]

@@ -4,7 +4,6 @@ use std::fmt;
 use crate::manifest::set_string_keeping_format;
 use crate::types::{CargoVersion, Version};
 
-/// What a Cargo.toml declares.
 pub enum CargoManifest {
     /// `[workspace]` without `[package]`: no version of its own.
     VirtualWorkspace,
@@ -24,9 +23,6 @@ impl fmt::Display for CrateName {
 }
 
 impl CargoManifest {
-    /// Refuses a crate whose version is not a plain string, such as one
-    /// inherited from its workspace, since bumping that would move every crate
-    /// sharing it.
     pub fn parse(cargo_toml: &str) -> Result<Self> {
         let doc: toml::Table = cargo_toml.parse()?;
         match (doc.get("package"), doc.contains_key("workspace")) {
@@ -37,6 +33,8 @@ impl CargoManifest {
     }
 }
 
+/// Refuses a crate whose version is not a plain string, such as one inherited
+/// from its workspace, since bumping that would move every crate sharing it.
 fn crate_name(package: &toml::Value) -> Result<CrateName> {
     ensure!(
         package.get("version").is_some_and(toml::Value::is_str),

@@ -223,7 +223,6 @@ fn plan_version_bumps(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Re
         })
 }
 
-/// Prepends each released package's notes to the CHANGELOG.md beside it.
 fn prepend_changelogs(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<Vec<PathBuf>> {
     releases
         .iter()
@@ -260,7 +259,6 @@ fn asset_path(path: &Path, cwd: &Path) -> color_eyre::eyre::Result<String> {
     Ok(relative.to_string_lossy().into_owned())
 }
 
-/// Stages `files`, commits, and pushes the commit to the release branch.
 fn commit_and_push(files: &[PathBuf], message: &str) -> color_eyre::eyre::Result<()> {
     let mut add = vec!["add".to_string(), "--".to_string()];
     add.extend(files.iter().map(|f| f.to_string_lossy().into_owned()));
