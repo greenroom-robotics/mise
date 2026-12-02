@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import re
 import subprocess
@@ -17,14 +19,13 @@ def parse_include(raw: str) -> str:
     return ",".join(globs)
 
 
+FLAGS = {"true": True, "false": False}
+
+
 def parse_flag(raw: str, input_name: str) -> bool:
-    match raw:
-        case "true":
-            return True
-        case "false":
-            return False
-        case _:
-            fail(f"`{input_name}` must be true or false, got {raw!r}")
+    if raw not in FLAGS:
+        fail(f"`{input_name}` must be true or false, got {raw!r}")
+    return FLAGS[raw]
 
 
 # git-lfs overrides lfs.fetchinclude and lfs.fetchexclude independently, so
