@@ -20,8 +20,10 @@ pub struct BumpPixi {
 
 impl BumpPixi {
     pub fn run(self) -> color_eyre::eyre::Result<()> {
-        for path in self.plan()?.apply()? {
-            println!("Bumped {} to version {}", path.display(), self.version);
+        let plan = self.plan()?;
+        plan.apply()?;
+        for bump in plan.bumps() {
+            println!("Bumped {bump}");
         }
         Ok(())
     }

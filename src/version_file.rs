@@ -97,17 +97,40 @@ impl VersionFile {
 
     /// `body` with its version set to `version`, spelled as this file's
     /// format requires.
-    fn bump(&self, body: &str, version: &Version) -> Result<String> {
+    fn bump(&self, body: &str, version: &Version) -> Result<Bumped> {
         match self {
-            Self::Pixi(_) => set_package_version(body, version),
-            Self::CargoToml(_) => set_package_version(body, &CargoVersion::from(version)),
-            Self::CargoLock { crate_name, .. } => {
-                cargo::bump_lock(body, crate_name, &CargoVersion::from(version))
+            Self::Pixi(_) => Bumped::to(version, |v| set_package_version(body, v)),
+            Self::CargoToml(_) => Bumped::to(&CargoVersion::from(version), |v| {
+                set_package_version(body, v)
+            }),
+            Self::CargoLock { crate_name, .. } => Bumped::to(&CargoVersion::from(version), |v| {
+                cargo::bump_lock(body, crate_name, v)
+            }),
+            Self::PyProject(_) => Bumped::to(&Pep440Version::try_from(version)?, |v| {
+                python::bump_pyproject(body, v)
+            }),
+            Self::SetupPy(_) => Bumped::to(&Pep440Version::try_from(version)?, |v| {
+                python::bump_setup_py(body, v)
+            }),
+            Self::PackageXml(_) => {
+                Bumped::to(&RosVersion::from(version), |v| package_xml::bump(body, v))
             }
-            Self::PyProject(_) => python::bump_pyproject(body, &Pep440Version::try_from(version)?),
-            Self::SetupPy(_) => python::bump_setup_py(body, &Pep440Version::try_from(version)?),
-            Self::PackageXml(_) => package_xml::bump(body, &RosVersion::from(version)),
         }
+    }
+}
+
+/// A version file's new contents and the version as written into it.
+struct Bumped {
+    body: String,
+    spelling: String,
+}
+
+impl Bumped {
+    fn to<V: fmt::Display>(spelling: &V, write: impl FnOnce(&V) -> Result<String>) -> Result<Self> {
+        Ok(Self {
+            body: write(spelling)?,
+            spelling: spelling.to_string(),
+        })
     }
 }
 
@@ -351,7 +374,14 @@ fn pyproject_files(pyproject: FilePath, body: &str) -> Result<Found> {
 #[derive(Debug, Default)]
 pub struct BumpPlan {
     bodies: BTreeMap<FilePath, String>,
-    versions: BTreeMap<VersionFile, Version>,
+    versions: BTreeMap<VersionFile, Planned>,
+}
+
+/// The version one file, or one Cargo.lock entry, is planned at.
+#[derive(Debug)]
+struct Planned {
+    version: Version,
+    spelling: String,
 }
 
 impl BumpPlan {
@@ -372,9 +402,13 @@ impl BumpPlan {
         if self.plans(file, version)? {
             return Ok(());
         }
-        let bumped = file.bump(&self.planned_body(file.path())?, version)?;
-        self.bodies.insert(file.path().clone(), bumped);
-        self.versions.insert(file.clone(), version.clone());
+        let Bumped { body, spelling } = file.bump(&self.planned_body(file.path())?, version)?;
+        self.bodies.insert(file.path().clone(), body);
+        let planned = Planned {
+            version: version.clone(),
+            spelling,
+        };
+        self.versions.insert(file.clone(), planned);
         Ok(())
     }
 
@@ -383,8 +417,8 @@ impl BumpPlan {
     fn plans(&self, file: &VersionFile, version: &Version) -> Result<bool> {
         match self.versions.get(file) {
             None => Ok(false),
-            Some(planned) if planned == version => Ok(true),
-            Some(planned) => bail!("it would be set to both {planned} and {version}"),
+            Some(planned) if planned.version == *version => Ok(true),
+            Some(planned) => bail!("it would be set to both {} and {version}", planned.version),
         }
     }
 
@@ -394,14 +428,22 @@ impl BumpPlan {
             .map_or_else(|| read(path), |body| Ok(body.clone()))
     }
 
+    /// Each planned file, or Cargo.lock entry, and the version as written
+    /// into it.
+    pub fn bumps(&self) -> impl Iterator<Item = String> {
+        self.versions
+            .iter()
+            .map(|(file, planned)| format!("{file} to version {}", planned.spelling))
+    }
+
     /// Writes every planned file and returns their paths.
-    pub fn apply(self) -> Result<Vec<PathBuf>> {
+    pub fn apply(&self) -> Result<Vec<PathBuf>> {
         self.bodies
-            .into_iter()
+            .iter()
             .map(|(FilePath(path), body)| {
-                std::fs::write(&path, body)
+                std::fs::write(path, body)
                     .with_context(|| format!("writing {}", path.display()))?;
-                Ok(path)
+                Ok(path.clone())
             })
             .collect()
     }
