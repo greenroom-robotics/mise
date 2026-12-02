@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::consts::PIXI_TOML;
 use crate::manifest::Package;
 use crate::types::{PackageName, ReleaseTag, Version};
 use crate::version_file::{BumpPlan, VersionFiles};
@@ -237,17 +236,27 @@ fn prepend_changelogs(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Re
         .collect()
 }
 
-/// The `**/pixi.toml` glob plus every other version file of the package at
-/// `pixi`, cwd-relative.
+/// Every version file of the package at `pixi`, relative to the working
+/// directory.
 fn version_file_assets(pixi: &Path) -> color_eyre::eyre::Result<Vec<String>> {
-    let files = VersionFiles::resolve(&Package::read(pixi)?)?;
-    let others = files
+    let cwd = std::env::current_dir().context("reading the working directory")?;
+    VersionFiles::resolve(&Package::read(pixi)?)?
         .paths()
-        .filter(|path| !path.ends_with(PIXI_TOML))
-        .map(|path| cwd_relative(&absolute(path)).to_string_lossy().into_owned());
-    Ok(std::iter::once(format!("**/{PIXI_TOML}"))
-        .chain(others)
-        .collect())
+        .map(|path| asset_path(path, &cwd))
+        .collect()
+}
+
+/// `path` relative to `cwd`, which must hold it: semantic-release commits only
+/// assets under its working directory.
+fn asset_path(path: &Path, cwd: &Path) -> color_eyre::eyre::Result<String> {
+    let relative = path.strip_prefix(cwd).map_err(|_| {
+        color_eyre::eyre::eyre!(
+            "{} is outside the working directory {}, so the release commit cannot include it",
+            path.display(),
+            cwd.display()
+        )
+    })?;
+    Ok(relative.to_string_lossy().into_owned())
 }
 
 /// Stages `files`, commits, and pushes the commit to the release branch.

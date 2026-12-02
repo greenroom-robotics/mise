@@ -39,7 +39,7 @@
       {
         "assets": [
           "CHANGELOG.md",
-          "**/pixi.toml"
+          "packages/nodeb/pixi.toml"
         ],
         "message": "chore(release): nodeb ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
       }

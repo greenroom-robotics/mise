@@ -43,7 +43,7 @@
       {
         "assets": [
           "CHANGELOG.md",
-          "**/pixi.toml"
+          "pixi.toml"
         ],
         "message": "chore(release): solo ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
       }

@@ -145,7 +145,7 @@ fn single_package_release_commits_cargo_files_of_a_crate() {
 
     assert_eq!(
         git_assets(&src),
-        serde_json::json!(["CHANGELOG.md", "**/pixi.toml", "Cargo.toml", "Cargo.lock"])
+        serde_json::json!(["CHANGELOG.md", "pixi.toml", "Cargo.toml", "Cargo.lock"])
     );
 }
 
@@ -182,7 +182,7 @@ fn single_package_release_commits_cargo_files_of_source_path_crate() {
         git_assets(&src),
         serde_json::json!([
             "CHANGELOG.md",
-            "**/pixi.toml",
+            "pixi.toml",
             "tool-cli/Cargo.toml",
             "Cargo.lock"
         ])
@@ -224,7 +224,7 @@ fn single_package_release_at_virtual_workspace_root_leaves_member_to_extra_prepa
         .success();
     assert_eq!(
         git_assets(&src),
-        serde_json::json!(["**/pixi.toml", "crates/lighthouse/Cargo.toml", "Cargo.lock"])
+        serde_json::json!(["pixi.toml", "crates/lighthouse/Cargo.toml", "Cargo.lock"])
     );
 
     for prepare in [
