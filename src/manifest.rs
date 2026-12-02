@@ -442,9 +442,7 @@ impl Package {
 /// nothing about its neighbours — each variant lets the sweep decide per kind
 /// instead of aborting on all of them.
 enum Candidate {
-    Package(Box<Package>),
-    /// Parsed, but declares no `[package]` — see [`Manifest::WorkspaceOnly`].
-    WorkspaceOnly,
+    Parsed(TestTarget),
     /// Unreadable or unparseable, in a way that says nothing about whether this
     /// was ever meant to be a releasable package.
     Unusable {
@@ -480,10 +478,7 @@ impl Candidate {
         };
         match Manifest::parse(&text).with_context(|| format!("parsing {}", manifest_path.display()))
         {
-            Ok(Manifest::Package(manifest)) => {
-                Self::Package(Box::new(Package::new(manifest_path, manifest)))
-            }
-            Ok(Manifest::WorkspaceOnly) => Self::WorkspaceOnly,
+            Ok(manifest) => Self::Parsed(TestTarget::new(manifest_path, manifest)),
             Err(error) => {
                 let path = manifest_path.to_path_buf();
                 if declares_unreadable_identity(&text) {
@@ -497,17 +492,16 @@ impl Candidate {
         }
     }
 
-    /// The package, if this candidate is one.
+    /// The parsed manifest, if this candidate is one.
     ///
     /// An unusable manifest is named in a warning and dropped — silence would
     /// make a typo in one manifest look like a package that simply isn't
     /// there. A manifest whose *identity* is unreadable is an error instead:
     /// dropping it would take a package that exists, and that a release run is
     /// very likely meant to include, out of the run without failing it.
-    fn into_package(self) -> Result<Option<Package>> {
+    fn into_test_target(self) -> Result<Option<TestTarget>> {
         match self {
-            Self::Package(pkg) => Ok(Some(*pkg)),
-            Self::WorkspaceOnly => Ok(None),
+            Self::Parsed(target) => Ok(Some(target)),
             Self::Unusable { path, error } => {
                 tracing::warn!("skipping {}: {error:#}", path.display());
                 Ok(None)
@@ -579,14 +573,14 @@ pub fn discover(package_dir: &Path, filter: Option<&PackageName>) -> Result<Vec<
     // would drop a real package from the release).
     let root_pixi = package_dir.join(PIXI_TOML);
     if root_pixi.exists()
-        && let Some(pkg) = Candidate::read(&root_pixi).into_package()?
+        && let Some(TestTarget::Package(pkg)) = Candidate::read(&root_pixi).into_test_target()?
     {
         let id = pkg.identity();
         match filter {
             Some(name) if *name != id.name => {
                 color_eyre::eyre::bail!("package {name} not found; root package is {}", id.name)
             }
-            _ => return Ok(vec![pkg]),
+            _ => return Ok(vec![*pkg]),
         }
     }
 
@@ -606,41 +600,73 @@ pub fn discover(package_dir: &Path, filter: Option<&PackageName>) -> Result<Vec<
         return Ok(vec![Package::new(&pixi, manifest)]);
     }
 
+    Ok(sweep(package_dir)?
+        .into_iter()
+        .filter_map(TestTarget::into_package)
+        .collect())
+}
+
+/// Every parsed manifest one directory below `package_dir`, sorted by path.
+/// See [`Candidate::into_test_target`] for what is skipped and what is fatal.
+fn sweep(package_dir: &Path) -> Result<Vec<TestTarget>> {
     let mut out = Vec::new();
     let entries = std::fs::read_dir(package_dir)
         .with_context(|| format!("reading {}", package_dir.display()))?;
     for entry in entries {
-        let entry = entry?;
-        let pixi = entry.path().join(PIXI_TOML);
-        if !pixi.exists() {
-            continue;
-        }
-        if let Some(pkg) = Candidate::read(&pixi).into_package()? {
-            out.push(pkg);
+        let pixi = entry?.path().join(PIXI_TOML);
+        if pixi.exists()
+            && let Some(target) = Candidate::read(&pixi).into_test_target()?
+        {
+            out.push(target);
         }
     }
-    out.sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
+    out.sort_by(|a, b| a.manifest_path().cmp(b.manifest_path()));
     Ok(out)
 }
 
 /// A pixi manifest `mise ci test` can run pixi commands against.
-///
-/// Either a releasable [`Package`] or a workspace-only manifest. Running tests
-/// never reads package identity, only the manifest path and the directory pixi
-/// commands run in.
 #[derive(Debug)]
-pub struct TestTarget {
-    pub manifest_path: PathBuf,
-    pub dir: PathBuf,
+pub enum TestTarget {
+    Package(Box<Package>),
+    /// The path of a manifest that declares no `[package]`; see
+    /// [`Manifest::WorkspaceOnly`].
+    WorkspaceOnly(PathBuf),
 }
 
 impl TestTarget {
-    fn new(manifest_path: &Path) -> Self {
-        Self {
-            manifest_path: manifest_path.to_path_buf(),
-            dir: manifest_path
-                .parent()
-                .map_or_else(PathBuf::new, Path::to_path_buf),
+    fn new(manifest_path: &Path, manifest: Manifest) -> Self {
+        match manifest {
+            Manifest::Package(manifest) => {
+                Self::Package(Box::new(Package::new(manifest_path, manifest)))
+            }
+            Manifest::WorkspaceOnly => Self::WorkspaceOnly(manifest_path.to_path_buf()),
+        }
+    }
+
+    fn read(manifest_path: &Path) -> Result<Self> {
+        Ok(Self::new(manifest_path, Manifest::read(manifest_path)?))
+    }
+
+    #[must_use]
+    pub fn manifest_path(&self) -> &Path {
+        match self {
+            Self::Package(pkg) => &pkg.manifest_path,
+            Self::WorkspaceOnly(manifest_path) => manifest_path,
+        }
+    }
+
+    /// The directory holding the manifest, which pixi commands run in.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        self.manifest_path()
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+    }
+
+    fn into_package(self) -> Option<Package> {
+        match self {
+            Self::Package(pkg) => Some(*pkg),
+            Self::WorkspaceOnly(_) => None,
         }
     }
 }
@@ -649,8 +675,8 @@ impl TestTarget {
 ///
 /// Like [`discover`], but also includes workspace-only manifests alongside
 /// releasable packages, since `mise ci test` runs `pixi install`/`pixi run`
-/// against any pixi manifest and has no use for package identity. Same
-/// root-package-layout fallback and filter semantics as [`discover`] otherwise.
+/// against any pixi manifest. Same root-package-layout fallback and filter
+/// semantics as [`discover`] otherwise.
 pub fn discover_test_targets(
     package_dir: &Path,
     filter: Option<&PackageName>,
@@ -660,40 +686,26 @@ pub fn discover_test_targets(
     if let Some(name) = filter {
         let pixi = package_dir.join(name.as_str()).join(PIXI_TOML);
         if pixi.exists() {
-            Manifest::read(&pixi)?; // fail loudly here, not inside pixi
-            return Ok(vec![TestTarget::new(&pixi)]);
+            return Ok(vec![TestTarget::read(&pixi)?]); // fail loudly here, not inside pixi
         }
         // Root-package layout fallback: package_dir itself is the manifest
         // (e.g. a single-package repo run with `--package-dir .`).
         if root_pixi.exists()
-            && let Manifest::Package(m) = Manifest::read(&root_pixi)?
-            && m.identity().name == *name
+            && let TestTarget::Package(pkg) = TestTarget::read(&root_pixi)?
+            && pkg.identity().name == *name
         {
-            return Ok(vec![TestTarget::new(&root_pixi)]);
+            return Ok(vec![TestTarget::Package(pkg)]);
         }
         color_eyre::eyre::bail!("package {name} not found at {}", pixi.display());
     }
 
-    if root_pixi.exists() && Manifest::read(&root_pixi).is_ok() {
-        return Ok(vec![TestTarget::new(&root_pixi)]);
+    if root_pixi.exists()
+        && let Some(target) = Candidate::read(&root_pixi).into_test_target()?
+    {
+        return Ok(vec![target]);
     }
 
-    let mut out = Vec::new();
-    let entries = std::fs::read_dir(package_dir)
-        .with_context(|| format!("reading {}", package_dir.display()))?;
-    for entry in entries {
-        let entry = entry?;
-        let pixi = entry.path().join(PIXI_TOML);
-        if !pixi.exists() {
-            continue;
-        }
-        match Manifest::read(&pixi) {
-            Ok(_) => out.push(TestTarget::new(&pixi)),
-            Err(error) => tracing::warn!("skipping {}: {error:#}", pixi.display()),
-        }
-    }
-    out.sort_by(|a, b| a.manifest_path.cmp(&b.manifest_path));
-    Ok(out)
+    sweep(package_dir)
 }
 
 // ---------------------------------------------------------------------------

@@ -95,7 +95,7 @@ impl Test {
     /// a signal, which ROS tests do manage) is reported alongside the others by
     /// the caller rather than abandoning the remaining packages.
     fn run_job(&self, pkg: &TestTarget, job: &Job) -> color_eyre::eyre::Result<Option<String>> {
-        let pkg_dir = &pkg.dir;
+        let pkg_dir = pkg.dir();
         println!(
             "==> mise ci test :: {} [{}:{}]{}",
             pkg_dir.display(),
@@ -110,7 +110,7 @@ impl Test {
         }
         argv.extend([
             OsStr::new("--manifest-path"),
-            pkg.manifest_path.as_os_str(),
+            pkg.manifest_path().as_os_str(),
             OsStr::new("-e"),
             OsStr::new(&job.env),
         ]);

@@ -490,7 +490,10 @@ fn discover_skips_directories_without_pixi_toml() {
 // ---------------------------------------------------------------------------
 
 fn test_target_paths(targets: &[TestTarget]) -> Vec<PathBuf> {
-    targets.iter().map(|t| t.manifest_path.clone()).collect()
+    targets
+        .iter()
+        .map(|t| t.manifest_path().to_path_buf())
+        .collect()
 }
 
 #[test]
@@ -514,8 +517,12 @@ fn discover_test_targets_filter_returns_workspace_only_manifest() {
     make_workspace_only(tmp.path(), "robot_variant");
     let result = discover_test_targets(tmp.path(), Some(&pn("robot_variant"))).unwrap();
     assert_eq!(result.len(), 1);
-    assert!(result[0].manifest_path.ends_with("robot_variant/pixi.toml"));
-    assert_eq!(result[0].dir, tmp.path().join("robot_variant"));
+    assert!(
+        result[0]
+            .manifest_path()
+            .ends_with("robot_variant/pixi.toml")
+    );
+    assert_eq!(result[0].dir(), tmp.path().join("robot_variant"));
 }
 
 #[test]
@@ -534,6 +541,16 @@ fn discover_test_targets_filter_still_reports_a_malformed_manifest() {
     fs::write(pkg.join("pixi.toml"), "[workspace\nname = ").unwrap();
     let err = discover_test_targets(tmp.path(), Some(&pn("broken"))).unwrap_err();
     assert!(format!("{err:#}").contains("parsing"));
+}
+
+#[test]
+fn discover_test_targets_fails_on_a_malformed_mise_table() {
+    let tmp = TempDir::new().unwrap();
+    make_pkg(tmp.path(), "alpha");
+    make_pkg_with_mise_table(tmp.path(), "listed", "version-files = \"Cargo.toml\"\n");
+    let msg = format!("{:#}", discover_test_targets(tmp.path(), None).unwrap_err());
+    assert!(msg.contains("listed"), "got: {msg}");
+    assert!(msg.contains("[tool.mise]"), "got: {msg}");
 }
 
 #[test]
