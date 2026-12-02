@@ -1,3 +1,10 @@
+## [9.4.0](https://github.com/greenroom-robotics/mise/compare/mise@9.3.0...mise@9.4.0) (2026-12-02)
+
+
+### Features
+
+* **ci-test:** run every leg as a batch through building-block actions ([#130](https://github.com/greenroom-robotics/mise/issues/130)) ([3903f9f](https://github.com/greenroom-robotics/mise/commit/3903f9f9ecf258ffa16bf31b3cf3c7ad9a410f2a))
+
 ## [9.3.0](https://github.com/greenroom-robotics/mise/compare/mise@9.2.0...mise@9.3.0) (2026-12-02)
 
 
