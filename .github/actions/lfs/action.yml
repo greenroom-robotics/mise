@@ -1,0 +1,22 @@
+name: Pull Git LFS objects
+description: 'Pull the Git LFS objects that match `include` and leave every other LFS file as its pointer.'
+author: Greenroom Robotics
+
+inputs:
+  include:
+    description: 'git-lfs include globs, comma- or newline-separated, e.g. `packages/foo/**` or `data/**`. Must name at least one glob.'
+    required: true
+  ignore-config-exclude:
+    description: 'Ignore the repo .lfsconfig `fetchexclude` for this pull, making `include` authoritative. ONLY for repos whose fetchexclude is a blanket `*` (set to stop local auto-fetch). Leave false where fetchexclude names specific paths: overriding it there downloads exactly the artefacts it exists to skip.'
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Pull LFS objects
+      shell: bash
+      env:
+        INCLUDE: ${{ inputs.include }}
+        IGNORE_CONFIG_EXCLUDE: ${{ inputs.ignore-config-exclude }}
+      run: python3 -I "$GITHUB_ACTION_PATH/pull_lfs.py"

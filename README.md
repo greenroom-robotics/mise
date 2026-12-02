@@ -19,6 +19,7 @@ Each is a composite action under `.github/actions/`, versioned with the repo (`@
 | `setup` | GitHub App token, Azure credentials, the Greenroom pixi fork, and the pinned `mise` CLI. Use this to build custom workflows. |
 | `test` | `mise ci test` |
 | `submodules` | init the repo's git submodules with a GitHub App token, so private org submodules work |
+| `lfs` | pull only the Git LFS objects that match a set of globs |
 | `lint` | `pre-commit run --all-files` via `pixi exec` with the `lint-tools-meta` conda package; no pixi workspace needed |
 | `build` | `mise ci build`, emitting `.conda` artifacts under `$RUNNER_TEMP/conda-bld` |
 | `release` | `mise ci release` (semantic-release) |
