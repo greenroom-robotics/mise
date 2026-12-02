@@ -40,7 +40,7 @@ A release writes the new version into every version file of a package and commit
 
 - the crate that `[package.build]` builds: its `Cargo.toml` and its entry in the closest `Cargo.lock` at or above it, searching no higher than the first directory that holds `.git`. Both get the full `X.Y.Z` and any prerelease. A virtual workspace `Cargo.toml` is skipped, and a version inherited from the workspace is an error.
 - a `package.xml` beside `pixi.toml`, set to `X.Y.Z` with any prerelease dropped.
-- a `pyproject.toml` beside `pixi.toml` with a static `[project].version` or `[tool.poetry].version`, set as a PEP 440 version (`1.2.0-alpha.3` becomes `1.2.0a3`, `1.2.0-next.1` becomes `1.2.0.dev1`). A prerelease other than `label` or `label.N` is an error, and so is a version in `[project].dynamic`.
+- a `pyproject.toml` beside `pixi.toml` with a static `[project].version` or `[tool.poetry].version`, set as a PEP 440 version (`1.2.0-alpha.3` becomes `1.2.0a3`, `1.2.0-next.1` becomes `1.2.0.dev1`). A prerelease other than `label` or `label.N` is an error. A `pyproject.toml` with neither, such as one listing `version` in `[project].dynamic`, is skipped.
 
 List any other files in `pixi.toml`, relative to its directory:
 

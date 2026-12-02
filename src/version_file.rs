@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::manifest::{Package, normalize, set_package_version};
 use crate::types::{CargoVersion, Pep440Version, RosVersion, Version};
 use cargo::{CargoManifest, CrateName};
+use python::PyProjectVersion;
 use serde::Deserialize;
 
 pub use cargo::bump_lock_of_named_crate as bump_cargo_lock;
@@ -381,10 +382,12 @@ fn package_xml_files(package_xml: FilePath, body: &str) -> Result<Found> {
 }
 
 fn pyproject_files(pyproject: FilePath, body: &str) -> Result<Found> {
-    Ok(if python::has_static_version(body)? {
-        Found::Versioned(vec![VersionFile::PyProject(pyproject)])
-    } else {
-        Found::Unversioned("sets no static [project].version or [tool.poetry].version")
+    Ok(match python::pyproject_version(body)? {
+        PyProjectVersion::Static => Found::Versioned(vec![VersionFile::PyProject(pyproject)]),
+        PyProjectVersion::Dynamic => Found::Unversioned("lists version in [project].dynamic"),
+        PyProjectVersion::Absent => {
+            Found::Unversioned("sets no static [project].version or [tool.poetry].version")
+        }
     })
 }
 

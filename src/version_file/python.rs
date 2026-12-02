@@ -9,19 +9,31 @@ use crate::types::Pep440Version;
 /// The tables of a pyproject.toml that may set a static `version`.
 const VERSION_TABLES: [&[&str]; 2] = [&["project"], &["tool", "poetry"]];
 
-/// Whether a pyproject.toml sets a static version. A version listed in
-/// `[project].dynamic` is an error: the build backend computes it, so there is
-/// no version in the file to bump.
-pub fn has_static_version(pyproject: &str) -> Result<bool> {
+/// Where a pyproject.toml takes its version from.
+pub enum PyProjectVersion {
+    /// A string `version` in one of [`VERSION_TABLES`].
+    Static,
+    /// `version` listed in `[project].dynamic`, for the build backend to set.
+    Dynamic,
+    Absent,
+}
+
+pub fn pyproject_version(pyproject: &str) -> Result<PyProjectVersion> {
     let doc: toml::Table = pyproject.parse()?;
-    ensure!(
-        !lists_dynamic_version(&doc),
-        "[project].dynamic lists version, so there is no static version to bump"
-    );
-    Ok(VERSION_TABLES
+    Ok(if has_static_version(&doc) {
+        PyProjectVersion::Static
+    } else if lists_dynamic_version(&doc) {
+        PyProjectVersion::Dynamic
+    } else {
+        PyProjectVersion::Absent
+    })
+}
+
+fn has_static_version(doc: &toml::Table) -> bool {
+    VERSION_TABLES
         .iter()
-        .filter_map(|path| table_at(&doc, path))
-        .any(|table| table.get("version").is_some_and(toml::Value::is_str)))
+        .filter_map(|path| table_at(doc, path))
+        .any(|table| table.get("version").is_some_and(toml::Value::is_str))
 }
 
 fn lists_dynamic_version(doc: &toml::Table) -> bool {

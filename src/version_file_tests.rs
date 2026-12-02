@@ -517,17 +517,28 @@ fn a_pyproject_without_a_version_is_skipped() {
     assert_eq!(resolved_paths(&pixi), vec![pixi.clone()]);
 }
 
+const DYNAMIC_PYPROJECT: &str = "[project]\nname = \"pkg\"\ndynamic = [\"version\"]\n";
+
 #[test]
-fn a_pyproject_with_a_dynamic_version_is_an_error() {
+fn a_pyproject_with_a_dynamic_version_is_skipped() {
     let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
     write(tmp.path(), "pixi.toml", &pixi_toml(""));
-    write(
-        tmp.path(),
-        "pyproject.toml",
-        "[project]\nname = \"pkg\"\ndynamic = [\"version\"]\n",
+    write(tmp.path(), "pyproject.toml", DYNAMIC_PYPROJECT);
+    assert_eq!(resolved_paths(&pixi), vec![pixi.clone()]);
+}
+
+#[test]
+fn a_poetry_version_beside_a_dynamic_project_version_is_bumped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pyproject = format!("{DYNAMIC_PYPROJECT}\n[tool.poetry]\nversion = \"1.0.0\"\n");
+    write(tmp.path(), "pixi.toml", &pixi_toml(""));
+    write(tmp.path(), "pyproject.toml", &pyproject);
+    bump(&tmp.path().join("pixi.toml"), "2.0.0").unwrap();
+    assert_eq!(
+        read(tmp.path(), "pyproject.toml"),
+        pyproject.replace("1.0.0", "2.0.0")
     );
-    let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
-    assert!(format!("{err:#}").contains("pyproject.toml"), "{err:#}");
 }
 
 fn listing(paths: &[&str]) -> String {
@@ -710,6 +721,11 @@ fn a_listed_file_holding_no_version_is_an_error_saying_why() {
             "pyproject.toml",
             "[tool.ruff]\nline-length = 100\n",
             "pyproject.toml sets no static [project].version",
+        ),
+        (
+            "pyproject.toml",
+            DYNAMIC_PYPROJECT,
+            "pyproject.toml lists version in [project].dynamic",
         ),
         (
             "Cargo.toml",
