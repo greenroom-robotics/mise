@@ -69,7 +69,7 @@ pub fn bump_setup_py(setup_py: &str, version: &Pep440Version) -> Result<String> 
     super::splice(setup_py, literal, &version.to_string())
 }
 
-fn only_version_literal(setup_py: &str) -> Result<Range<usize>> {
+pub fn only_version_literal(setup_py: &str) -> Result<Range<usize>> {
     let literals: Vec<Range<usize>> = Regex::new(VERSION_LITERAL)?
         .captures_iter(setup_py)
         .filter_map(|c| c.get(1).or_else(|| c.get(2)))

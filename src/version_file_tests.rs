@@ -657,16 +657,34 @@ fn a_listed_path_outside_the_repository_is_an_error() {
 }
 
 #[test]
-fn a_listed_file_holding_no_version_is_an_error() {
-    for (name, body) in [
-        ("pyproject.toml", "[tool.ruff]\nline-length = 100\n"),
-        ("Cargo.toml", VIRTUAL_WORKSPACE),
+fn a_listed_file_holding_no_version_is_an_error_saying_why() {
+    for (name, body, why) in [
+        (
+            "pyproject.toml",
+            "[tool.ruff]\nline-length = 100\n",
+            "pyproject.toml sets no static [project].version",
+        ),
+        (
+            "Cargo.toml",
+            VIRTUAL_WORKSPACE,
+            "Cargo.toml is a virtual workspace",
+        ),
+        (
+            "setup.py",
+            "setup(name=\"pkg\", version=VERSION)\n",
+            "no version= with a string literal",
+        ),
+        (
+            "package.xml",
+            "<package format=\"3\"><name>pkg</name></package>\n",
+            "no <version> in <package>",
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         write(tmp.path(), "pixi.toml", &listing(&[name]));
         write(tmp.path(), name, body);
         let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
-        assert!(format!("{err:#}").contains(name), "{err:#}");
+        assert!(format!("{err:#}").contains(why), "{err:#}");
     }
 }
 
@@ -675,7 +693,10 @@ fn a_missing_listed_file_is_an_error() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "pixi.toml", &listing(&["setup.py"]));
     let err = resolve(&tmp.path().join("pixi.toml")).unwrap_err();
-    assert!(format!("{err:#}").contains("setup.py"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("setup.py does not exist"),
+        "{err:#}"
+    );
 }
 
 fn bump_setup_py(setup_py: &str, version: &str) -> color_eyre::eyre::Result<String> {

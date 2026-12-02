@@ -34,7 +34,7 @@ fn version_of(xml: &str) -> Result<&str> {
 
 /// The byte range between `<version>` and `</version>` directly under the root
 /// `<package>` element.
-fn version_text(package_xml: &str) -> Result<Range<usize>> {
+pub fn version_text(package_xml: &str) -> Result<Range<usize>> {
     let mut reader = Reader::from_str(package_xml);
     let mut in_package = false;
     loop {

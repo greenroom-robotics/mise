@@ -154,17 +154,24 @@ impl VersionFiles {
     }
 }
 
+/// The versioned files among [`detectable`] ones that exist.
 fn detected(pkg: &Package) -> Result<Vec<VersionFile>> {
-    let crate_manifest = pkg
-        .crate_dir()
-        .map(|dir| (Kind::CargoToml, dir.join(Kind::CargoToml.file_name())));
-    let beside =
-        [Kind::PackageXml, Kind::PyProject].map(|kind| (kind, pkg.dir.join(kind.file_name())));
     let mut files = Vec::new();
-    for (kind, path) in crate_manifest.into_iter().chain(beside) {
-        files.extend(kind.files_at(FilePath::new(&path)?)?);
+    for (kind, path) in detectable(pkg) {
+        files.extend(kind.files_at(FilePath::new(&path)?)?.into_detected());
     }
     Ok(files)
+}
+
+/// The Cargo.toml of the crate `[package.build]` builds, and a package.xml
+/// and pyproject.toml beside the pixi.toml.
+fn detectable(pkg: &Package) -> impl Iterator<Item = (Kind, PathBuf)> {
+    let crate_dir = pkg.crate_dir().map(|dir| (Kind::CargoToml, dir));
+    let beside = [Kind::PackageXml, Kind::PyProject].map(|kind| (kind, pkg.dir.clone()));
+    crate_dir
+        .into_iter()
+        .chain(beside)
+        .map(|(kind, dir)| (kind, dir.join(kind.file_name())))
 }
 
 /// Listed paths resolve against the package directory, and each must hold a
@@ -213,17 +220,48 @@ impl Kind {
         }
     }
 
-    /// The version files at `path`; none when it is missing or holds no
-    /// version.
-    fn files_at(self, path: FilePath) -> Result<Vec<VersionFile>> {
+    /// What `path` holds, read as this kind of file.
+    fn files_at(self, path: FilePath) -> Result<Found> {
         if !path.is_file() {
-            return Ok(Vec::new());
+            return Ok(Found::Missing);
         }
+        let body = read(&path)?;
+        let context = format!("parsing {}", path.display());
         match self {
-            Self::CargoToml => crate_files(path),
-            Self::PyProject => pyproject_files(path),
-            Self::SetupPy => Ok(vec![VersionFile::SetupPy(path)]),
-            Self::PackageXml => Ok(vec![VersionFile::PackageXml(path)]),
+            Self::CargoToml => crate_files(path, &body),
+            Self::PyProject => pyproject_files(path, &body),
+            Self::SetupPy => python::only_version_literal(&body)
+                .map(|_| Found::Versioned(vec![VersionFile::SetupPy(path)])),
+            Self::PackageXml => package_xml::version_text(&body)
+                .map(|_| Found::Versioned(vec![VersionFile::PackageXml(path)])),
+        }
+        .context(context)
+    }
+}
+
+/// What one path holds as one [`Kind`] of version file.
+enum Found {
+    Missing,
+    /// A file of its kind that carries no version, for the reason given.
+    Unversioned(&'static str),
+    Versioned(Vec<VersionFile>),
+}
+
+impl Found {
+    fn into_detected(self) -> Vec<VersionFile> {
+        match self {
+            Self::Versioned(files) => files,
+            Self::Missing | Self::Unversioned(_) => Vec::new(),
+        }
+    }
+
+    /// The files found at `path`, which a missing or unversioned file is an
+    /// error for.
+    fn into_listed(self, path: &Path) -> Result<Vec<VersionFile>> {
+        match self {
+            Self::Versioned(files) => Ok(files),
+            Self::Missing => bail!("{} does not exist", path.display()),
+            Self::Unversioned(reason) => bail!("{} {reason}", path.display()),
         }
     }
 }
@@ -258,10 +296,15 @@ impl TryFrom<PathBuf> for ListedVersionFile {
 }
 
 impl ListedVersionFile {
-    /// The version files this entry names, resolved against `pkg_dir`. The
-    /// file must be inside the repository holding `pkg_dir` and hold a
-    /// version.
+    /// The version files this entry names, resolved against `pkg_dir`.
     fn files_in(&self, pkg_dir: &Path) -> Result<Vec<VersionFile>> {
+        let path = self.inside_repo(pkg_dir)?;
+        self.kind.files_at(path)?.into_listed(&self.path)
+    }
+
+    /// This entry's path, which must not leave the repository holding
+    /// `pkg_dir`.
+    fn inside_repo(&self, pkg_dir: &Path) -> Result<FilePath> {
         let path = FilePath::new(&pkg_dir.join(&self.path))?;
         let root = repo_root(pkg_dir);
         ensure!(
@@ -270,42 +313,35 @@ impl ListedVersionFile {
             self.path.display(),
             root.display()
         );
-        let found = self.kind.files_at(path)?;
-        ensure!(
-            !found.is_empty(),
-            "{} is missing or holds no version",
-            self.path.display()
-        );
-        Ok(found)
+        Ok(path)
     }
 }
 
-/// A crate's Cargo.toml and its entry in the nearest Cargo.lock; nothing for a
-/// virtual workspace.
-fn crate_files(cargo_toml: FilePath) -> Result<Vec<VersionFile>> {
-    let manifest = CargoManifest::parse(&read(&cargo_toml)?)
-        .with_context(|| format!("parsing {}", cargo_toml.display()))?;
-    let CargoManifest::Crate { name } = manifest else {
-        return Ok(Vec::new());
-    };
-    let lock = cargo_toml
-        .nearest("Cargo.lock")
-        .map(|path| VersionFile::CargoLock {
-            path,
-            crate_name: name,
-        });
-    Ok(std::iter::once(VersionFile::CargoToml(cargo_toml))
-        .chain(lock)
-        .collect())
+fn crate_files(cargo_toml: FilePath, body: &str) -> Result<Found> {
+    Ok(match CargoManifest::parse(body)? {
+        CargoManifest::VirtualWorkspace => {
+            Found::Unversioned("is a virtual workspace, with no version of its own")
+        }
+        CargoManifest::Crate { name } => Found::Versioned(crate_and_lock(cargo_toml, name)),
+    })
 }
 
-fn pyproject_files(pyproject: FilePath) -> Result<Vec<VersionFile>> {
-    let versioned = python::has_static_version(&read(&pyproject)?)
-        .with_context(|| format!("parsing {}", pyproject.display()))?;
-    Ok(versioned
-        .then_some(VersionFile::PyProject(pyproject))
-        .into_iter()
-        .collect())
+/// A crate's Cargo.toml and its entry in the nearest Cargo.lock, if any.
+fn crate_and_lock(cargo_toml: FilePath, crate_name: String) -> Vec<VersionFile> {
+    let lock = cargo_toml
+        .nearest("Cargo.lock")
+        .map(|path| VersionFile::CargoLock { path, crate_name });
+    std::iter::once(VersionFile::CargoToml(cargo_toml))
+        .chain(lock)
+        .collect()
+}
+
+fn pyproject_files(pyproject: FilePath, body: &str) -> Result<Found> {
+    Ok(if python::has_static_version(body)? {
+        Found::Versioned(vec![VersionFile::PyProject(pyproject)])
+    } else {
+        Found::Unversioned("sets no static [project].version or [tool.poetry].version")
+    })
 }
 
 /// New contents for version files, all computed before any is written.
