@@ -27,7 +27,7 @@ That's the whole workflow. Add `package` or `package-dir` inputs to filter or re
 
 ### Testing several packages
 
-`package` takes one or more package names and `package-dir` one or more dirs, both whitespace-separated (space or newline). Each name must have a `<dir>/<name>/pixi.toml` under exactly one of the dirs:
+`package` takes one or more package names and `package-dir` one or more dirs, both whitespace-separated (space or newline). Each name must be under exactly one of the dirs, as `<dir>/<name>/pixi.toml` or as a `<dir>/pixi.toml` whose `[package]` has that name, like a package at the repo root with `package-dir: .`. For example:
 
 ```yaml
       - uses: greenroom-robotics/mise/.github/actions/test@v9

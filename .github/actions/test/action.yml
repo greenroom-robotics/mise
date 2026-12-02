@@ -19,7 +19,7 @@ inputs:
     description: AZURE_SUBSCRIPTION_ID for the channel storage account.
     required: true
   package:
-    description: 'Packages to test, whitespace-separated (space or newline), e.g. `foo` or `foo bar`. Each must have a `<dir>/<name>/pixi.toml` under exactly one `package-dir`, and runs as its own `mise ci test`. Every package runs even when one fails, and a per-package summary decides the step. Default "" tests every package under each `package-dir`.'
+    description: 'Packages to test, whitespace-separated (space or newline), e.g. `foo` or `foo bar`. Each must be under exactly one `package-dir`, as `<dir>/<name>/pixi.toml` or as a `<dir>/pixi.toml` whose `[package]` is `<name>` (e.g. `package-dir: .` for a package at the repo root). Each runs as its own `mise ci test`. Every package runs even when one fails, and a per-package summary decides the step. Default "" tests every package under each `package-dir`.'
     required: false
     default: ""
   package-dir:

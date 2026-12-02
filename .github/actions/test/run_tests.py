@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -96,8 +97,23 @@ def parse_package_dirs(raw: str) -> tuple[str, ...]:
     return dirs
 
 
+def declares_package(manifest: str, name: str) -> bool:
+    try:
+        with open(manifest, "rb") as f:
+            package = tomllib.load(f).get("package")
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    return isinstance(package, dict) and package.get("name") == name
+
+
+def holds(package_dir: str, name: str) -> bool:
+    return os.path.isfile(os.path.join(package_dir, name, "pixi.toml")) or declares_package(
+        os.path.join(package_dir, "pixi.toml"), name
+    )
+
+
 def dirs_holding(name: str, dirs: tuple[str, ...]) -> list[str]:
-    return [d for d in dirs if os.path.isfile(os.path.join(d, name, "pixi.toml"))]
+    return [d for d in dirs if holds(d, name)]
 
 
 def resolve(name: str, dirs: tuple[str, ...]) -> Package:
