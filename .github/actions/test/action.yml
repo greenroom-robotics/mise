@@ -87,7 +87,9 @@ runs:
         JOBS: ${{ inputs.jobs }}
         LOCKED: ${{ inputs.locked }}
         BUILD_ONLY: ${{ inputs.build-only }}
-      run: python3 -I "$GITHUB_ACTION_PATH/run_tests.py"
+      run: |
+        python="$(pixi exec --channel https://prefix.dev/conda-forge --spec python=3.12 python -c 'import sys; print(sys.executable)')"
+        "$python" -I "$GITHUB_ACTION_PATH/run_tests.py"
 
     - name: Upload test reports
       if: always()
