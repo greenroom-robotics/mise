@@ -26,16 +26,15 @@ runs:
 
     - name: Fetch submodules
       shell: bash
+      # Map both remote forms straight to the token URL — git applies
+      # insteadOf once (no chaining), so ssh→https would miss a second rule.
+      # Env config reaches the fresh submodule clones and leaves nothing on disk.
       env:
-        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        GIT_CONFIG_COUNT: 2
+        GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_0: https://github.com/
+        GIT_CONFIG_KEY_1: url.https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/.insteadOf
+        GIT_CONFIG_VALUE_1: git@github.com:
       run: |
         set -euo pipefail
-        # Map both remote forms straight to the token URL — git applies
-        # insteadOf once (no chaining), so ssh→https would miss a second rule.
-        # Must be --global: `submodule update` clones in fresh directories
-        # that never read the parent repo's local config.
-        key="url.https://x-access-token:${GH_TOKEN}@github.com/.insteadOf"
-        git config --global "$key" "https://github.com/"
-        git config --global --add "$key" "git@github.com:"
         git submodule update --init --recursive --depth=1
-        git config --global --unset-all "$key"
