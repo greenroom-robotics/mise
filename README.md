@@ -51,4 +51,4 @@ version-files = ["crates/my-crate/Cargo.toml", "python/setup.py"]
 
 Each must be a `Cargo.toml`, `pyproject.toml`, `setup.py` or `package.xml` inside the repository, and must hold a version. A listed `Cargo.toml` brings its `Cargo.lock` entry with it. A `setup.py` gets the same PEP 440 version as a `pyproject.toml`, and must have exactly one `version=` set to a single- or double-quoted string literal.
 
-Every version file must be inside the directory `mise ci release` runs from.
+When `mise ci release` releases one package, every version file must be inside the directory it runs from.

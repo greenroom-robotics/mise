@@ -78,6 +78,8 @@ fn multi_package_release_synthesizes_workspaces_and_ordering_deps() {
             "\n[package.run-dependencies]\nliba = { path = \"../liba\" }\n",
         ),
     );
+    write_file(&src, "packages/liba/CHANGELOG.md", "");
+    write_file(&src, "packages/nodeb/CHANGELOG.md", "");
     let pkg_dir = src.join("packages");
 
     e2e.mise()
@@ -121,6 +123,15 @@ fn multi_package_release_synthesizes_workspaces_and_ordering_deps() {
         &normalize_path(&rc, &src),
         "release/multi_nodeb.releaserc.json",
     );
+
+    // multi-semantic-release runs each package's semantic-release in that
+    // package's directory, which its git assets are matched against.
+    for dir in ["packages/liba", "packages/nodeb"].map(|rel| src.join(rel)) {
+        for asset in git_assets(&dir).as_array().unwrap() {
+            let path = dir.join(asset.as_str().unwrap());
+            assert!(path.is_file(), "{} is not a file", path.display());
+        }
+    }
 }
 
 #[test]

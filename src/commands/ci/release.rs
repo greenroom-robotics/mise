@@ -21,6 +21,37 @@ enum Pass<'a> {
     Release { changelog_committed: bool },
 }
 
+/// What semantic-release resolves its git asset paths against.
+#[derive(Clone, Copy)]
+enum AssetBase {
+    /// The working directory, which must hold every version file.
+    WorkingDir,
+    /// The package's own directory. A version file outside it is left out.
+    PackageDir,
+}
+
+impl AssetBase {
+    fn dir(self, pkg: &Package) -> color_eyre::eyre::Result<PathBuf> {
+        match self {
+            Self::WorkingDir => canonical(Path::new(".")),
+            Self::PackageDir => canonical(&pkg.dir),
+        }
+    }
+
+    /// `path` relative to `dir`, the resolved directory of this base.
+    fn asset(self, path: &Path, dir: &Path) -> color_eyre::eyre::Result<Option<String>> {
+        match (path.strip_prefix(dir), self) {
+            (Ok(relative), _) => Ok(Some(relative.to_string_lossy().into_owned())),
+            (Err(_), Self::PackageDir) => Ok(None),
+            (Err(_), Self::WorkingDir) => Err(color_eyre::eyre::eyre!(
+                "{} is outside the working directory {}, so the release commit cannot include it",
+                path.display(),
+                dir.display()
+            )),
+        }
+    }
+}
+
 /// What the record plugin wrote for one package in the dry-run pass.
 #[derive(Debug, Clone, serde::Deserialize)]
 struct Recorded {
@@ -236,13 +267,15 @@ fn prepend_changelogs(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Re
         .collect()
 }
 
-/// Every version file of the package at `pixi`, relative to the working
-/// directory.
-fn version_file_assets(pixi: &Path) -> color_eyre::eyre::Result<Vec<String>> {
-    let cwd = canonical(Path::new("."))?;
-    VersionFiles::resolve(&Package::read(pixi)?)?
+/// Every version file of the package at `pixi` that is an asset relative to
+/// `base`.
+fn version_file_assets(pixi: &Path, base: AssetBase) -> color_eyre::eyre::Result<Vec<String>> {
+    let pkg = Package::read(pixi)?;
+    let dir = base.dir(&pkg)?;
+    VersionFiles::resolve(&pkg)?
         .paths()
-        .map(|path| asset_path(&canonical(path)?, &cwd))
+        .map(|path| base.asset(&canonical(path)?, &dir))
+        .filter_map(Result::transpose)
         .collect()
 }
 
@@ -250,19 +283,6 @@ fn version_file_assets(pixi: &Path) -> color_eyre::eyre::Result<Vec<String>> {
 fn canonical(path: &Path) -> color_eyre::eyre::Result<PathBuf> {
     path.canonicalize()
         .with_context(|| format!("resolving {}", path.display()))
-}
-
-/// `path` relative to `cwd`, which must hold it: semantic-release commits only
-/// assets under its working directory.
-fn asset_path(path: &Path, cwd: &Path) -> color_eyre::eyre::Result<String> {
-    let relative = path.strip_prefix(cwd).map_err(|_| {
-        color_eyre::eyre::eyre!(
-            "{} is outside the working directory {}, so the release commit cannot include it",
-            path.display(),
-            cwd.display()
-        )
-    })?;
-    Ok(relative.to_string_lossy().into_owned())
 }
 
 fn commit_and_push(files: &[PathBuf], message: &str) -> color_eyre::eyre::Result<()> {
@@ -313,12 +333,16 @@ impl Release {
             let pass = Pass::Release {
                 changelog_committed: false,
             };
-            self.write_releasercs(&pkgs, &pass)?;
+            self.write_releasercs(&pkgs, &pass, AssetBase::WorkingDir)?;
             // Plain semantic-release resolves its config from cwd — a .releaserc
             // down in the package dir is invisible to it, and its own defaults
             // have no `main` branch (ERELEASEBRANCHES).
-            let releaserc =
-                self.releaserc_json(&first.manifest_path, &first.identity().name, &pass)?;
+            let releaserc = self.releaserc_json(
+                &first.manifest_path,
+                &first.identity().name,
+                &pass,
+                AssetBase::WorkingDir,
+            )?;
             std::fs::write(".releaserc", releaserc)?;
             return crate::process::run("npx", &argv);
         }
@@ -347,6 +371,7 @@ impl Release {
             &Pass::Record {
                 dir: record_dir.path(),
             },
+            AssetBase::PackageDir,
         )?;
         let mut dry_argv = argv.clone();
         dry_argv.push("--dry-run".to_string());
@@ -363,13 +388,20 @@ impl Release {
             &Pass::Release {
                 changelog_committed: self.changelog,
             },
+            AssetBase::PackageDir,
         )?;
         crate::process::run("npx", &argv)
     }
 
-    fn write_releasercs(&self, pkgs: &[Package], pass: &Pass) -> color_eyre::eyre::Result<()> {
+    fn write_releasercs(
+        &self,
+        pkgs: &[Package],
+        pass: &Pass,
+        base: AssetBase,
+    ) -> color_eyre::eyre::Result<()> {
         for pkg in pkgs {
-            let releaserc = self.releaserc_json(&pkg.manifest_path, &pkg.identity().name, pass)?;
+            let releaserc =
+                self.releaserc_json(&pkg.manifest_path, &pkg.identity().name, pass, base)?;
             std::fs::write(pkg.dir.join(".releaserc"), releaserc)?;
         }
         Ok(())
@@ -406,6 +438,7 @@ impl Release {
         pixi: &Path,
         pkg_name: &PackageName,
         pass: &Pass,
+        base: AssetBase,
     ) -> color_eyre::eyre::Result<String> {
         let branches = self
             .release_branches
@@ -470,7 +503,7 @@ impl Release {
         if self.changelog {
             assets.push("CHANGELOG.md".to_string());
         }
-        assets.extend(version_file_assets(pixi)?);
+        assets.extend(version_file_assets(pixi, base)?);
         assets.extend(self.extra_git_asset.iter().cloned());
         // Names the package in the commit subject; otherwise matches
         // @semantic-release/git's default message.

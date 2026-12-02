@@ -77,6 +77,7 @@ fn extra_prepare_cmd_and_git_assets_appear_in_releaserc() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -115,6 +116,7 @@ fn pixi_toml_is_always_a_release_asset() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -142,11 +144,46 @@ fn a_version_file_outside_the_working_directory_is_an_error() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap_err();
     assert!(
         format!("{err:#}").contains("outside the working directory"),
         "{err:#}"
+    );
+}
+
+#[test]
+fn a_package_dir_base_leaves_out_version_files_outside_the_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let manifest = "[package]\nname = \"foo\"\nversion = \"1.0.0\"\n";
+    let pkg_dir = tmp.path().join("packages/foo");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::create_dir(tmp.path().join(".git")).unwrap();
+    std::fs::write(pkg_dir.join("pixi.toml"), manifest).unwrap();
+    std::fs::write(pkg_dir.join("Cargo.toml"), manifest).unwrap();
+    std::fs::write(tmp.path().join("Cargo.lock"), "version = 3\n").unwrap();
+    let rc = TestCli::parse_from(["x"])
+        .release
+        .releaserc_json(
+            &pkg_dir.join("pixi.toml"),
+            &pkg("foo"),
+            &Pass::Release {
+                changelog_committed: true,
+            },
+            AssetBase::PackageDir,
+        )
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
+    let git = v["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p[0] == "@semantic-release/git")
+        .unwrap();
+    assert_eq!(
+        git[1]["assets"],
+        serde_json::json!(["CHANGELOG.md", "pixi.toml", "Cargo.toml"])
     );
 }
 
@@ -162,6 +199,7 @@ fn git_commit_message_names_the_package() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -195,6 +233,7 @@ fn exec_cmd_paths_are_absolute() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -227,6 +266,7 @@ fn prepare_cmd_runs_verify_siblings_before_bump() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
@@ -380,7 +420,12 @@ fn record_pass_adds_record_plugin_and_no_changelog() {
     let cli = TestCli::parse_from(["x"]);
     let rc = cli
         .release
-        .releaserc_json(&pixi, &pkg("x"), &Pass::Record { dir: dir.path() })
+        .releaserc_json(
+            &pixi,
+            &pkg("x"),
+            &Pass::Record { dir: dir.path() },
+            AssetBase::WorkingDir,
+        )
         .unwrap();
     let names = plugin_names(&rc);
     assert!(names.iter().any(|n| n.ends_with("/record_release.js")));
@@ -407,6 +452,7 @@ fn release_pass_skips_changelog_plugin_once_committed() {
             &Pass::Release {
                 changelog_committed: true,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     assert!(!plugin_names(&committed).contains(&"@semantic-release/changelog".to_string()));
@@ -418,6 +464,7 @@ fn release_pass_skips_changelog_plugin_once_committed() {
             &Pass::Release {
                 changelog_committed: false,
             },
+            AssetBase::WorkingDir,
         )
         .unwrap();
     assert!(plugin_names(&fresh).contains(&"@semantic-release/changelog".to_string()));
