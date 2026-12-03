@@ -1,5 +1,5 @@
 //! GitHub-facing plumbing: auth, the `gh` CLI wrappers, and the Actions step
-//! summary file.
+//! summary and output files.
 //!
 //! Git subprocess work lives in [`crate::git`].
 
@@ -164,19 +164,29 @@ pub mod pr {
     }
 }
 
-pub mod summary {
-    use super::{Write, env, fs};
+/// Append a line to the Actions file named by `var`. Best-effort and
+/// infallible: a missing variable (local run) or an unwritable file must never
+/// fail the command whose result is being reported.
+fn append_to_actions_file(var: &str, line: &str) {
+    let Some(path) = env::var_os(var) else {
+        return;
+    };
+    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+    }
+}
 
-    /// Append a Markdown section to `$GITHUB_STEP_SUMMARY`. Best-effort and
-    /// infallible: a missing variable (local run) or an unwritable file must
-    /// never fail the command whose result is being summarized.
+pub mod summary {
+    /// Append a Markdown section to `$GITHUB_STEP_SUMMARY`.
     pub fn append(md: &str) {
-        let Some(path) = env::var_os("GITHUB_STEP_SUMMARY") else {
-            return;
-        };
-        if let Ok(mut f) = fs::OpenOptions::new().append(true).open(path) {
-            let _ = writeln!(f, "{md}");
-        }
+        super::append_to_actions_file("GITHUB_STEP_SUMMARY", md);
+    }
+}
+
+pub mod output {
+    /// Set the single-line step output `name` in `$GITHUB_OUTPUT`.
+    pub fn set(name: &str, value: &str) {
+        super::append_to_actions_file("GITHUB_OUTPUT", &format!("{name}={value}"));
     }
 }
 

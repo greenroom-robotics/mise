@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use super::recipes_pr::{self, RecipeTarget, RecipesArgs, RecipesRelease, TargetSource};
 use crate::consts::{DEFAULT_BRANCH, ORIGIN, PIXI_TOML};
+use crate::gh;
 use crate::git::{self, MergeTree, Tree, Worktree};
 use crate::manifest::{Manifest, Package};
 use crate::types::{PackageName, ReleaseTag, Sha40, Version};
@@ -47,6 +48,7 @@ impl PublishAtVersion {
         let repo = git::toplevel(&std::env::current_dir()?)?;
         let released = self.release(&repo)?;
         println!("released {released}");
+        released.set_step_outputs();
         if self.no_recipes_pr {
             return Ok(());
         }
@@ -131,14 +133,23 @@ impl Released {
     }
 }
 
-impl fmt::Display for Released {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let tags: Vec<String> = self
-            .packages
+impl Released {
+    fn tags(&self) -> Vec<String> {
+        self.packages
             .iter()
             .map(|package| ReleaseTag::new(&package.name, &self.version).to_string())
-            .collect();
-        write!(f, "{} at {}", tags.join(", "), self.commit)
+            .collect()
+    }
+
+    fn set_step_outputs(&self) {
+        gh::output::set("tags", &self.tags().join(" "));
+        gh::output::set("commit", self.commit.as_str());
+    }
+}
+
+impl fmt::Display for Released {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at {}", self.tags().join(", "), self.commit)
     }
 }
 

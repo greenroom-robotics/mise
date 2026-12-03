@@ -451,3 +451,23 @@ fn no_recipes_pr_refuses_recipes_options() {
     assert!(stderr.contains("cannot be used with"), "{stderr}");
     assert_eq!(product.remote_tags(), "");
 }
+
+#[test]
+fn released_tags_and_bump_commit_are_step_outputs() {
+    let product = Product::new();
+    let outputs = product.e2e.path().join("github-output");
+    fs::write(&outputs, "").unwrap();
+
+    product
+        .command(&product.checkout, &["libs/alpha", "libs/beta"])
+        .env("GITHUB_OUTPUT", &outputs)
+        .arg("--no-recipes-pr")
+        .assert()
+        .success();
+
+    let bump = product.remote_commit("refs/heads/main");
+    assert_eq!(
+        fs::read_to_string(&outputs).unwrap(),
+        format!("tags=alpha@2.0.0 beta@2.0.0\ncommit={bump}\n")
+    );
+}
