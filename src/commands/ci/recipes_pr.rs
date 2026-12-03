@@ -320,26 +320,13 @@ fn discovered_targets(
 }
 
 fn commit(recipes_root: &Path, title: &str, run_id: Option<&str>) -> color_eyre::eyre::Result<()> {
-    let (git_name, git_email) = git_identity();
-    let name_cfg = format!("user.name={git_name}");
-    let email_cfg = format!("user.email={git_email}");
     let mut commit_msg = title.to_string();
     if let Some(id) = run_id {
         let _ = write!(commit_msg, "\n\n{}", run_marker(id));
     }
-    process::run_in(
-        recipes_root,
-        "git",
-        &[
-            "-c",
-            &name_cfg,
-            "-c",
-            &email_cfg,
-            "commit",
-            "-m",
-            &commit_msg,
-        ],
-    )
+    let mut args = git::identity_config().to_vec();
+    args.extend(["commit".to_string(), "-m".to_string(), commit_msg]);
+    process::run_in(recipes_root, "git", &args)
 }
 
 /// Version-independent rolling branch, one per source repo, so coupled
@@ -454,21 +441,6 @@ fn diff_ref<'a>(
         .or_else(|| old_refs.first())
         .map(super::recipes_upsert::OldRef::value)
         .filter(|v| *v != sha.as_str())
-}
-
-/// Commit identity: `GIT_AUTHOR_NAME/EMAIL` when set, else the greenroom-bot
-/// label so a standalone run still has a usable identity.
-fn git_identity() -> (String, String) {
-    fn env_or(var: &str, fallback: &str) -> String {
-        std::env::var(var)
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| fallback.to_string())
-    }
-    (
-        env_or("GIT_AUTHOR_NAME", "greenroom-bot"),
-        env_or("GIT_AUTHOR_EMAIL", "greenroom-bot@users.noreply.github.com"),
-    )
 }
 
 /// Gremlin flavor text for PR bodies.

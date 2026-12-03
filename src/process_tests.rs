@@ -66,11 +66,17 @@ fn capture_in_failure_quotes_the_subprocess_stderr() {
 
 #[test]
 fn capture_probe_reports_the_failure_instead_of_erroring() {
-    let captured = capture_probe("sh", &["-c", "echo boom >&2; exit 4"]).unwrap();
-    let Captured::Failed { code, stderr } = captured else {
+    let captured = capture_probe("sh", &["-c", "echo partial; echo boom >&2; exit 4"]).unwrap();
+    let Captured::Failed {
+        code,
+        stdout,
+        stderr,
+    } = captured
+    else {
         panic!("expected a failure")
     };
     assert_eq!(code, Some(4));
+    assert_eq!(stdout.trim(), "partial");
     assert_eq!(stderr.trim(), "boom");
 }
 

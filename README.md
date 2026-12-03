@@ -10,6 +10,8 @@ mise ci            # test, build, and release pixi-native ROS package repos
 
 `mise ci` also carries the semantic-release hook callbacks (`prepare`, `publish`, `recipes-pr`, …). They exist for semantic-release to invoke, not for you to run by hand.
 
+`mise ci publish-at-version` releases packages at a version chosen outside the repo. It commits the version bump on top of the commit the release was built from, tags `<pkg>@<version>`, brings that commit into the branch, and opens the recipes PR.
+
 ## Actions
 
 Each is a composite action under `.github/actions/`, versioned with the repo (`@v8`):
