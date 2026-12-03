@@ -10,11 +10,11 @@ mise ci            # test, build, and release pixi-native ROS package repos
 
 `mise ci` also carries the semantic-release hook callbacks (`prepare`, `publish`, `recipes-pr`, …). They exist for semantic-release to invoke, not for you to run by hand.
 
-`mise ci publish-at-version` releases packages at a version chosen outside the repo. It commits the version bump on top of the commit the release was built from, tags `<pkg>@<version>`, brings that commit into the branch, and opens the recipes PR.
+`mise ci publish-at-version` releases packages at a version chosen outside the repo. It commits the version bump on top of the commit the release was built from, tags `<pkg>@<version>`, brings that commit into the branch, and opens the recipes PR. With `--no-recipes-pr` it stops after the push. In GitHub Actions it sets the step outputs `tags` and `commit`.
 
 ## Actions
 
-Each is a composite action under `.github/actions/`, versioned with the repo (`@v8`):
+Each is a composite action under `.github/actions/`, versioned with the repo (`@v9`):
 
 | action | purpose |
 | --- | --- |
@@ -26,8 +26,28 @@ Each is a composite action under `.github/actions/`, versioned with the repo (`@
 | `build` | `mise ci build`, emitting `.conda` artifacts under `$RUNNER_TEMP/conda-bld` |
 | `release` | `mise ci release` (semantic-release) |
 | `recipes-pr` | open/update the conda recipe PR for the `<pkg>@<version>` tags a deb release just cut |
-| `bump-pixi` | release one or more packages at an externally-chosen version: bump each pixi.toml, one commit, tag `<pkg>@<version>` per package, push — then pair with `recipes-pr` |
+| `bump-pixi` | `mise ci publish-at-version --no-recipes-pr` on the checked-out HEAD, for the given pixi.toml paths, then fast-forward the checkout to the bump commit — pair with `recipes-pr` |
+| `publish-at-version` | `mise ci publish-at-version`: release packages at an externally-chosen version and open the recipes PR, in one step |
 | `discover` | find per-package pixi workspaces and emit a `paths-filter` map keyed by package |
+
+### Reusable workflow: publish-at-version
+
+`.github/workflows/publish-at-version.yml` runs the `publish-at-version` action on its own runner: it checks out the calling commit and releases the packages its `packages` globs select at `version`. The calling workflow must grant `contents: write` and `id-token: write`.
+
+```yaml
+jobs:
+  cli:
+    needs: [version]
+    uses: greenroom-robotics/mise/.github/workflows/publish-at-version.yml@v9
+    with:
+      version: ${{ needs.version.outputs.version }}
+      packages: |
+        libs/my_cli
+        libs/my_config*
+    secrets: inherit
+```
+
+Optional inputs: `runs-on` (default `ubuntu-latest`), `recipes-repo`, `lfs-packages`. Outputs: `tags` and `commit`.
 
 ## Development
 
