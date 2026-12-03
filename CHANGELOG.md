@@ -1,3 +1,10 @@
+## [9.6.0](https://github.com/greenroom-robotics/mise/compare/mise@9.5.0...mise@9.6.0) (2026-12-03)
+
+
+### Features
+
+* **ci:** add publish-at-version action and workflow ([#136](https://github.com/greenroom-robotics/mise/issues/136)) ([adc29bc](https://github.com/greenroom-robotics/mise/commit/adc29bc13fa7c198c48f3413baee95cf7a84e8ca))
+
 ## [9.5.0](https://github.com/greenroom-robotics/mise/compare/mise@9.4.1...mise@9.5.0) (2026-12-03)
 
 
