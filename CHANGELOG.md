@@ -1,3 +1,10 @@
+## [9.5.0](https://github.com/greenroom-robotics/mise/compare/mise@9.4.1...mise@9.5.0) (2026-12-03)
+
+
+### Features
+
+* **ci:** add publish-at-version ([#135](https://github.com/greenroom-robotics/mise/issues/135)) ([ed678ad](https://github.com/greenroom-robotics/mise/commit/ed678ad618da93f705bbeebf945d17c125dcd1d9))
+
 ## [9.4.1](https://github.com/greenroom-robotics/mise/compare/mise@9.4.0...mise@9.4.1) (2026-12-02)
 
 

@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "mise"
-version = "9.4.1"
+version = "9.5.0"
 dependencies = [
  "assert_cmd",
  "clap",
