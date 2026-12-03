@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 // The binary's own default, so the suite can't drift onto a stale repo slug.
 use mise::consts::RECIPES_REPO;
-const TOKEN: &str = "test-token";
+pub const TOKEN: &str = "test-token";
 const RELEASE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// The exact URL `clone_recipes_repo` builds when `GITHUB_TOKEN` is set — the
@@ -27,7 +27,7 @@ fn tokenized_clone_url() -> String {
 
 /// Build the recipes remote: seed a work repo with `files`, commit, then bare
 /// clone it so pushes are accepted. Returns the bare repo path.
-fn make_recipes_remote(e2e: &E2e, files: &[(&str, &str)]) -> PathBuf {
+pub fn make_recipes_remote(e2e: &E2e, files: &[(&str, &str)]) -> PathBuf {
     let seed = e2e.path().join("recipes-seed");
     fs::create_dir_all(&seed).unwrap();
     for (rel, body) in files {
@@ -84,24 +84,15 @@ fn source_repo_with(
 }
 
 /// Run `mise ci recipes-pr` from `cwd` with the standard env (token set so
-/// the clone URL is the tokenized HTTPS one the redirect matches). Default gh
-/// responses (no open PR; empty-success create/edit/merge; a PR URL for view)
-/// are installed unless the test registered its own beforehand.
+/// the clone URL is the tokenized HTTPS one the redirect matches) and
+/// [`respond_gh_defaults`].
 fn run_recipes_pr(
     e2e: &E2e,
     cwd: &Path,
     version: &str,
     extra_args: &[&str],
 ) -> assert_cmd::assert::Assert {
-    e2e.respond_if_unset(Shim::Gh, &["pr", "list"], "[]");
-    e2e.respond_if_unset(Shim::Gh, &["pr", "create"], "");
-    e2e.respond_if_unset(Shim::Gh, &["pr", "edit"], "");
-    e2e.respond_if_unset(Shim::Gh, &["pr", "merge"], "");
-    e2e.respond_if_unset(
-        Shim::Gh,
-        &["pr", "view"],
-        &format!("https://github.com/{RECIPES_REPO}/pull/7\n"),
-    );
+    respond_gh_defaults(e2e);
     let mut cmd = e2e.mise();
     cmd.env("GITHUB_TOKEN", TOKEN)
         .env("GITHUB_RUN_ID", "TESTRUN")
@@ -118,8 +109,22 @@ fn run_recipes_pr(
     cmd.assert()
 }
 
+/// Default gh responses: no open PR; empty-success create/edit/merge; a PR URL
+/// for view. A response the test registered beforehand wins.
+pub fn respond_gh_defaults(e2e: &E2e) {
+    e2e.respond_if_unset(Shim::Gh, &["pr", "list"], "[]");
+    e2e.respond_if_unset(Shim::Gh, &["pr", "create"], "");
+    e2e.respond_if_unset(Shim::Gh, &["pr", "edit"], "");
+    e2e.respond_if_unset(Shim::Gh, &["pr", "merge"], "");
+    e2e.respond_if_unset(
+        Shim::Gh,
+        &["pr", "view"],
+        &format!("https://github.com/{RECIPES_REPO}/pull/7\n"),
+    );
+}
+
 /// File content at `branch:rel` in the bare remote.
-fn remote_file(e2e: &E2e, remote: &Path, branch: &str, rel: &str) -> String {
+pub fn remote_file(e2e: &E2e, remote: &Path, branch: &str, rel: &str) -> String {
     e2e.git(remote, &["show", &format!("{branch}:{rel}")])
 }
 
@@ -145,7 +150,7 @@ fn gh_pr_call(e2e: &E2e, verb: &str) -> Vec<String> {
 
 const FULL_CREATE_FLOW: [&str; 4] = ["pr list", "pr create", "pr merge", "pr view"];
 
-const PIXI_NATIVE_BASE: &str = "\
+pub const PIXI_NATIVE_BASE: &str = "\
 # Packages built straight from their own pixi manifests.
 rebuild_epoch: 0
 
