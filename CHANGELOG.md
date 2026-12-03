@@ -1,3 +1,10 @@
+## [9.6.1](https://github.com/greenroom-robotics/mise/compare/mise@9.6.0...mise@9.6.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* use standard secret names ([e6bef52](https://github.com/greenroom-robotics/mise/commit/e6bef528bea65ff3b0f5ac55b2be43b4f0ddac64))
+
 ## [9.6.0](https://github.com/greenroom-robotics/mise/compare/mise@9.5.0...mise@9.6.0) (2026-12-03)
 
 
