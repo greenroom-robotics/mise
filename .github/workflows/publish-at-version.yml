@@ -1,0 +1,93 @@
+# Reusable workflow: release packages at an externally-chosen version (e.g. a
+# product image version) via the publish-at-version action, on one runner.
+#
+# Usage:
+#
+#   jobs:
+#     cli:
+#       needs: [version]
+#       uses: greenroom-robotics/mise/.github/workflows/publish-at-version.yml@v9
+#       with:
+#         version: ${{ needs.version.outputs.version }}
+#         packages: |
+#           libs/my_cli
+#           libs/my_config*
+#       secrets: inherit
+name: mise ci publish-at-version
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to release every package at, no leading 'v'.
+        required: true
+        type: string
+      packages:
+        description: Globs over package directories, relative to the repo root, whitespace/newline-separated.
+        required: true
+        type: string
+      runs-on:
+        description: runs-on label/expression for the job.
+        required: false
+        type: string
+        default: ubuntu-latest
+      recipes-repo:
+        description: owner/repo of the conda recipes repository to open the PR against.
+        required: false
+        type: string
+        default: greenroom-robotics/ros-recipes
+      lfs-packages:
+        description: 'Newline- or comma-separated package names whose recipes entry gets `lfs: true`.'
+        required: false
+        type: string
+        default: ""
+    outputs:
+      tags:
+        description: The `<pkg>@<version>` tags released, space-separated, sorted by package name.
+        value: ${{ jobs.publish.outputs.tags }}
+      commit:
+        description: The version bump commit the tags name.
+        value: ${{ jobs.publish.outputs.commit }}
+    secrets:
+      GH_APP_CLIENT_ID:
+        required: false
+      GH_APP_PRIVATE_KEY:
+        required: false
+      AZURE_CLIENT_ID:
+        required: false
+      AZURE_TENANT_ID:
+        required: false
+      AZURE_SUBSCRIPTION_ID:
+        required: false
+
+jobs:
+  publish:
+    runs-on: ${{ inputs.runs-on }}
+    permissions:
+      contents: write
+      id-token: write # Azure OIDC login in setup
+    outputs:
+      tags: ${{ steps.publish.outputs.tags }}
+      commit: ${{ steps.publish.outputs.commit }}
+    steps:
+      # No persisted credentials: the push must go out as the App, through the
+      # token setup writes into git's URL rewrite.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          lfs: false
+
+      - id: publish
+        uses: greenroom-robotics/mise/.github/actions/publish-at-version@v9
+        with:
+          version: ${{ inputs.version }}
+          packages: ${{ inputs.packages }}
+          recipes-repo: ${{ inputs.recipes-repo }}
+          lfs-packages: ${{ inputs.lfs-packages }}
+          gh-app-client-id: ${{ secrets.GH_APP_CLIENT_ID }}
+          gh-app-private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
