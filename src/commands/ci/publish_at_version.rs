@@ -35,6 +35,9 @@ pub struct PublishAtVersion {
     /// declares a [package].
     #[arg(long, num_args = 1.., required = true)]
     pub package: Vec<PackageGlob>,
+    /// Stop after the push, leaving the recipes repo untouched.
+    #[arg(long, conflicts_with_all = ["recipes_repo", "ros_distro", "lfs_packages"])]
+    pub no_recipes_pr: bool,
     #[command(flatten)]
     pub recipes: RecipesArgs,
 }
@@ -44,6 +47,9 @@ impl PublishAtVersion {
         let repo = git::toplevel(&std::env::current_dir()?)?;
         let released = self.release(&repo)?;
         println!("released {released}");
+        if self.no_recipes_pr {
+            return Ok(());
+        }
         recipes_pr::publish(&repo, &self.recipes, &released.into_recipes_release())
     }
 

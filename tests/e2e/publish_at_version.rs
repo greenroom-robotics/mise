@@ -70,6 +70,10 @@ impl Product {
         self.command(&self.checkout, packages).assert()
     }
 
+    fn publish_with(&self, packages: &[&str], flags: &[&str]) -> assert_cmd::assert::Assert {
+        self.command(&self.checkout, packages).args(flags).assert()
+    }
+
     /// Publishes again from `checkout`, at a later date than any earlier run.
     fn rerun_from(&self, checkout: &Path, packages: &[&str]) -> assert_cmd::assert::Assert {
         self.command(checkout, packages)
@@ -411,4 +415,39 @@ fn integrates_again_when_the_branch_moves_during_the_push() {
     );
     let merge = product.remote_commit("refs/heads/main");
     assert_eq!(product.remote_parents(&merge), [moved, bump]);
+}
+
+#[test]
+fn no_recipes_pr_releases_without_touching_the_recipes_repo() {
+    let product = Product::new();
+    let recipes = make_recipes_remote(
+        &product.e2e,
+        &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+    );
+    let recipes_before = product.e2e.git(&recipes, &["for-each-ref"]);
+
+    product
+        .publish_with(&["libs/alpha"], &["--no-recipes-pr"])
+        .success();
+
+    let bump = product.remote_commit("refs/heads/main");
+    assert_eq!(product.remote_commit("refs/tags/alpha@2.0.0"), bump);
+    assert_eq!(product.e2e.git(&recipes, &["for-each-ref"]), recipes_before);
+    assert_eq!(product.e2e.shim_calls(), Vec::<Vec<String>>::new());
+}
+
+#[test]
+fn no_recipes_pr_refuses_recipes_options() {
+    let product = Product::new();
+
+    let out = product
+        .publish_with(
+            &["libs/alpha"],
+            &["--no-recipes-pr", "--lfs-package", "alpha"],
+        )
+        .failure();
+
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
+    assert_eq!(product.remote_tags(), "");
 }
