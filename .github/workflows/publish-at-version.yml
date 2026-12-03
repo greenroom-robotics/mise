@@ -49,16 +49,16 @@ on:
         description: The version bump commit the tags name.
         value: ${{ jobs.publish.outputs.commit }}
     secrets:
-      GH_APP_CLIENT_ID:
-        required: false
-      GH_APP_PRIVATE_KEY:
-        required: false
-      AZURE_CLIENT_ID:
-        required: false
-      AZURE_TENANT_ID:
-        required: false
-      AZURE_SUBSCRIPTION_ID:
-        required: false
+      gh-app-client-id:
+        required: true
+      gh-app-private-key:
+        required: true
+      azure-client-id:
+        required: true
+      azure-tenant-id:
+        required: true
+      azure-subscription-id:
+        required: true
 
 jobs:
   publish:
@@ -86,8 +86,8 @@ jobs:
           packages: ${{ inputs.packages }}
           recipes-repo: ${{ inputs.recipes-repo }}
           lfs-packages: ${{ inputs.lfs-packages }}
-          gh-app-client-id: ${{ secrets.GH_APP_CLIENT_ID }}
-          gh-app-private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          gh-app-client-id: ${{ secrets.gh-app-client-id }}
+          gh-app-private-key: ${{ secrets.gh-app-private-key }}
+          azure-client-id: ${{ secrets.azure-client-id }}
+          azure-tenant-id: ${{ secrets.azure-tenant-id }}
+          azure-subscription-id: ${{ secrets.azure-subscription-id }}
