@@ -408,7 +408,7 @@ impl Package {
         }
     }
 
-    fn new(manifest_path: &Path, manifest: PackageManifest) -> Self {
+    pub(crate) fn new(manifest_path: &Path, manifest: PackageManifest) -> Self {
         Self {
             manifest_path: manifest_path.to_path_buf(),
             // A manifest path always has a parent; `pixi.toml` on its own has

@@ -133,6 +133,7 @@ pub enum Captured {
     Failed {
         /// `None` when the process was terminated by a signal.
         code: Option<i32>,
+        stdout: String,
         stderr: String,
     },
 }
@@ -191,6 +192,7 @@ fn capture_inner(
         );
         return Ok(Captured::Failed {
             code: out.status.code(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr,
         });
     }
@@ -212,7 +214,7 @@ pub fn capture_in(
 ) -> color_eyre::eyre::Result<String> {
     match capture_probe_in(cwd, prog, args)? {
         Captured::Output(stdout) => Ok(stdout),
-        Captured::Failed { code, stderr } => {
+        Captured::Failed { code, stderr, .. } => {
             let status = code.map_or_else(|| "a signal".to_string(), |c| format!("code {c}"));
             let mut msg = failure_message(&label(prog, args), status, Some(cwd));
             let stderr = quote_stderr(&stderr);

@@ -15,6 +15,8 @@ mod harness;
 
 #[path = "e2e/ci_test.rs"]
 mod ci_test;
+#[path = "e2e/publish_at_version.rs"]
+mod publish_at_version;
 #[path = "e2e/recipes_pr.rs"]
 mod recipes_pr;
 #[path = "e2e/release.rs"]
