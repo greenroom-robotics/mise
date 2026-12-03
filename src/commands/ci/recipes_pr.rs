@@ -16,18 +16,12 @@ pub struct RecipesPr {
     /// Release version, no leading 'v' (matches `${nextRelease.version}`).
     #[arg(long)]
     pub version: Version,
-    /// owner/repo of the recipes repository.
-    #[arg(long, default_value = RECIPES_REPO)]
-    pub recipes_repo: String,
     /// Directory containing per-package pixi workspaces.
     #[arg(long, default_value = "packages")]
     pub package_dir: PathBuf,
     /// Single package, used when semantic-release ran in multi-package mode.
     #[arg(long)]
     pub package: Option<PackageName>,
-    /// Ignored legacy flag; passing it logs a warning.
-    #[arg(long, hide = true)]
-    pub ros_distro: Option<String>,
     /// Tagged commit SHA (matches ${nextRelease.gitHead}). Used as source.rev for vendored recipes.
     #[arg(long)]
     pub sha: Sha40,
@@ -36,6 +30,19 @@ pub struct RecipesPr {
     /// erroring. Omit for explicit single-package releases so a typo fails loudly.
     #[arg(long)]
     pub allow_missing_recipe: bool,
+    #[command(flatten)]
+    pub recipes: RecipesArgs,
+}
+
+/// The recipes repository a release is pinned in, and how its entries are written.
+#[derive(Args, Debug)]
+pub struct RecipesArgs {
+    /// owner/repo of the recipes repository.
+    #[arg(long, default_value = RECIPES_REPO)]
+    pub recipes_repo: String,
+    /// Ignored legacy flag; passing it logs a warning.
+    #[arg(long, hide = true)]
+    pub ros_distro: Option<String>,
     /// Repeatable. Packages whose pixi-native entry gets `lfs: true`, so
     /// `recipes-ctl build-recipes pixi` pulls their LFS objects before building.
     /// Authoritative: a package released without being listed has any existing
@@ -44,117 +51,187 @@ pub struct RecipesPr {
     pub lfs_packages: Vec<PackageName>,
 }
 
+/// Packages released at one version from one commit of the source repo.
+#[derive(Debug)]
+pub struct RecipesRelease {
+    pub version: Version,
+    pub sha: Sha40,
+    pub targets: Vec<RecipeTarget>,
+}
+
+/// One package to pin in the recipes repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeTarget {
+    pub name: PackageName,
+    pub source: TargetSource,
+}
+
+/// What the source repo holds for a [`RecipeTarget`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetSource {
+    /// A pixi.toml declaring the package, in `subdir` of the source repo
+    /// (`None` = the repo root).
+    Manifest { subdir: Option<String> },
+    /// No pixi.toml: only a vendored recipe can release the package.
+    VendoredOnly { if_missing: MissingRecipe },
+}
+
+impl TargetSource {
+    fn subdir(&self) -> Option<&str> {
+        match self {
+            Self::Manifest { subdir } => subdir.as_deref(),
+            Self::VendoredOnly { .. } => None,
+        }
+    }
+}
+
+/// What a [`TargetSource::VendoredOnly`] package with no vendored recipe does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingRecipe {
+    Skip,
+    Error,
+}
+
 impl RecipesPr {
     pub fn run(self) -> color_eyre::eyre::Result<()> {
-        use crate::commands::ci::recipes_upsert;
-
-        if self.ros_distro.is_some() {
-            tracing::warn!("--ros-distro is accepted but ignored; remove it from the caller");
-        }
-
         let cwd = std::env::current_dir()?;
-
-        let mode = release_mode(&self.package_dir, self.package.as_ref())?;
-        let targets: Vec<(PackageName, Option<String>)> = match &mode {
-            ReleaseMode::VendoredByName(name) => vec![(name.clone(), None)],
-            ReleaseMode::Discovered => {
-                discovered_targets(&cwd, &self.package_dir, self.package.as_ref())?
-            }
+        let release = RecipesRelease {
+            targets: self.targets(&cwd)?,
+            version: self.version,
+            sha: self.sha,
         };
+        publish(&cwd, &self.recipes, &release)
+    }
 
-        let src_url = GithubRepoUrl::parse_remote(&git::remote_url(&cwd, ORIGIN)?)?;
-        let src_short = src_url.repo();
-        let label = format!("v{}", self.version);
-        let run_id = std::env::var("GITHUB_RUN_ID").ok();
-
-        let tmp = tempfile::TempDir::new()?;
-        let recipes_root = tmp.path().join("recipes");
-        git::shallow_clone(
-            &gh::clone_url(&self.recipes_repo),
-            crate::consts::DEFAULT_BRANCH,
-            &recipes_root,
-        )?;
-
-        // The rolling PR being open is the sole signal: open → append (the
-        // upsert is block-scoped per package, so sibling entries survive);
-        // closed/absent → its content was rejected, reset from main.
-        let branch = release_branch(src_short);
-        let pr = PrRef::new(&self.recipes_repo, &branch)?;
-        let existing_body = gh::pr::list_body(pr);
-        let pr_open = existing_body.is_some();
-        checkout_release_branch(&recipes_root, &branch, pr_open)?;
-
-        let mut changed: BTreeSet<PathBuf> = BTreeSet::new();
-        // Seeded from the open PR's body so siblings already on the rolling
-        // PR keep their entries at their own versions.
-        let mut released: BTreeMap<PackageName, String> =
-            existing_body.as_deref().map_or_default(body_packages);
-        let mut old_refs: Vec<recipes_upsert::OldRef> = Vec::new();
-        for (name, subdir) in &targets {
-            // A vendored-by-name target with no recipe would otherwise fall
-            // through routing to a spurious pixi-native entry.
-            let has_recipe = recipes_upsert::vendored_recipe_path(&recipes_root, name).is_some();
-            match recipe_action(&mode, has_recipe, self.allow_missing_recipe) {
-                RecipeAction::Skip => {
-                    println!("skipping {name}: no monorepo pixi.toml and no vendored recipe");
-                    continue;
-                }
-                RecipeAction::Error => color_eyre::eyre::bail!(
-                    "package {name} has no monorepo pixi.toml and no vendored recipe \
-                     (vendor_recipes/{name}/recipe.yaml or its hyphenated form) in {}",
-                    self.recipes_repo
-                ),
-                RecipeAction::Apply => {}
-            }
-            let target = recipes_upsert::route(
-                &recipes_root,
+    fn targets(&self, cwd: &Path) -> color_eyre::eyre::Result<Vec<RecipeTarget>> {
+        match release_mode(&self.package_dir, self.package.as_ref())? {
+            ReleaseMode::VendoredByName(name) => Ok(vec![RecipeTarget {
                 name,
-                &src_url,
-                &self.version,
-                &self.sha,
-                recipes_upsert::PixiEntryOpts {
-                    subdir: subdir.as_deref(),
-                    lfs: self.lfs_packages.contains(name),
+                source: TargetSource::VendoredOnly {
+                    if_missing: self.missing_recipe(),
                 },
-            )?;
-            changed.insert(target.rel_path());
-            old_refs.extend(recipes_upsert::apply(&recipes_root, &target)?);
-            released.insert(name.clone(), label.clone());
+            }]),
+            ReleaseMode::Discovered => {
+                discovered_targets(cwd, &self.package_dir, self.package.as_ref())
+            }
         }
+    }
 
-        if changed.is_empty() {
-            println!("no recipe changes to publish; nothing to do");
+    const fn missing_recipe(&self) -> MissingRecipe {
+        if self.allow_missing_recipe {
+            MissingRecipe::Skip
+        } else {
+            MissingRecipe::Error
+        }
+    }
+}
+
+/// Pins every target of `release` on the rolling recipes PR of the source
+/// repo checked out at `cwd`.
+pub fn publish(
+    cwd: &Path,
+    args: &RecipesArgs,
+    release: &RecipesRelease,
+) -> color_eyre::eyre::Result<()> {
+    use crate::commands::ci::recipes_upsert;
+
+    if args.ros_distro.is_some() {
+        tracing::warn!("--ros-distro is accepted but ignored; remove it from the caller");
+    }
+
+    let src_url = GithubRepoUrl::parse_remote(&git::remote_url(cwd, ORIGIN)?)?;
+    let src_short = src_url.repo();
+    let label = format!("v{}", release.version);
+    let run_id = std::env::var("GITHUB_RUN_ID").ok();
+
+    let tmp = tempfile::TempDir::new()?;
+    let recipes_root = tmp.path().join("recipes");
+    git::shallow_clone(
+        &gh::clone_url(&args.recipes_repo),
+        crate::consts::DEFAULT_BRANCH,
+        &recipes_root,
+    )?;
+
+    // The rolling PR being open is the sole signal: open → append (the
+    // upsert is block-scoped per package, so sibling entries survive);
+    // closed/absent → its content was rejected, reset from main.
+    let branch = release_branch(src_short);
+    let pr = PrRef::new(&args.recipes_repo, &branch)?;
+    let existing_body = gh::pr::list_body(pr);
+    let pr_open = existing_body.is_some();
+    checkout_release_branch(&recipes_root, &branch, pr_open)?;
+
+    let mut changed: BTreeSet<PathBuf> = BTreeSet::new();
+    // Seeded from the open PR's body so siblings already on the rolling
+    // PR keep their entries at their own versions.
+    let mut released: BTreeMap<PackageName, String> =
+        existing_body.as_deref().map_or_default(body_packages);
+    let mut old_refs: Vec<recipes_upsert::OldRef> = Vec::new();
+    for target in &release.targets {
+        let name = &target.name;
+        // A vendored-only target with no recipe would otherwise fall
+        // through routing to a spurious pixi-native entry.
+        let has_recipe = recipes_upsert::vendored_recipe_path(&recipes_root, name).is_some();
+        match recipe_action(&target.source, has_recipe) {
+            RecipeAction::Skip => {
+                println!("skipping {name}: no monorepo pixi.toml and no vendored recipe");
+                continue;
+            }
+            RecipeAction::Error => color_eyre::eyre::bail!(
+                "package {name} has no monorepo pixi.toml and no vendored recipe \
+                 (vendor_recipes/{name}/recipe.yaml or its hyphenated form) in {}",
+                args.recipes_repo
+            ),
+            RecipeAction::Apply => {}
+        }
+        let route = recipes_upsert::route(
+            &recipes_root,
+            name,
+            &src_url,
+            &release.version,
+            &release.sha,
+            recipes_upsert::PixiEntryOpts {
+                subdir: target.source.subdir(),
+                lfs: args.lfs_packages.contains(name),
+            },
+        )?;
+        changed.insert(route.rel_path());
+        old_refs.extend(recipes_upsert::apply(&recipes_root, &route)?);
+        released.insert(name.clone(), label.clone());
+    }
+
+    if changed.is_empty() {
+        println!("no recipe changes to publish; nothing to do");
+        return Ok(());
+    }
+
+    let add_args: Vec<&OsStr> = std::iter::once(OsStr::new("add"))
+        .chain(changed.iter().map(|p| p.as_os_str()))
+        .collect();
+    process::run_in(&recipes_root, "git", &add_args)?;
+    let title = release_title(src_short, &released, &label);
+    match classify_noop(git::nothing_staged(&recipes_root)?, pr_open) {
+        NoopOutcome::EarlyReturn => {
+            println!("recipe for {title} already up to date; nothing to publish");
             return Ok(());
         }
-
-        let add_args: Vec<&OsStr> = std::iter::once(OsStr::new("add"))
-            .chain(changed.iter().map(|p| p.as_os_str()))
-            .collect();
-        process::run_in(&recipes_root, "git", &add_args)?;
-        let title = release_title(src_short, &released, &label);
-        match classify_noop(git::nothing_staged(&recipes_root)?, pr_open) {
-            NoopOutcome::EarlyReturn => {
-                println!("recipe for {title} already up to date; nothing to publish");
-                return Ok(());
-            }
-            NoopOutcome::SkipCommitKeepPush => {
-                tracing::info!("recipe for {title} already up to date; skipping commit");
-            }
-            NoopOutcome::Commit => commit(&recipes_root, &title, run_id.as_deref())?,
+        NoopOutcome::SkipCommitKeepPush => {
+            tracing::info!("recipe for {title} already up to date; skipping commit");
         }
-        // The clone is shallow on `main` only: the rolling branch has no
-        // remote-tracking ref, so --force-with-lease would reject the push.
-        process::run_in(&recipes_root, "git", &["push", "--force", ORIGIN, &branch])?;
-
-        let old = diff_ref(&old_refs, &self.sha);
-        let body = pr_body(
-            old.map(|o| src_url.compare_url(o, self.sha.as_str()))
-                .as_deref(),
-            &released,
-        );
-
-        publish_pr(pr, pr_open, &title, &body)
+        NoopOutcome::Commit => commit(&recipes_root, &title, run_id.as_deref())?,
     }
+    // The clone is shallow on `main` only: the rolling branch has no
+    // remote-tracking ref, so --force-with-lease would reject the push.
+    process::run_in(&recipes_root, "git", &["push", "--force", ORIGIN, &branch])?;
+
+    let old = diff_ref(&old_refs, &release.sha);
+    let body = pr_body(
+        old.map(|o| src_url.compare_url(o, release.sha.as_str()))
+            .as_deref(),
+        &released,
+    );
+
+    publish_pr(pr, pr_open, &title, &body)
 }
 
 fn checkout_release_branch(
@@ -202,15 +279,15 @@ fn publish_pr(
     Ok(())
 }
 
-/// Discovered packages paired with the subdir from the source-repo root to
-/// each package's pixi.toml (`None` = repo root). Anchored on the git
-/// toplevel: the publish step's cwd is the package dir and --package-dir
-/// arrives absolute, so cwd-stripping would leak an absolute subdir.
+/// Discovered packages, each with the subdir from the source-repo root to its
+/// pixi.toml (`None` = repo root). Anchored on the git toplevel: the publish
+/// step's cwd is the package dir and --package-dir arrives absolute, so
+/// cwd-stripping would leak an absolute subdir.
 fn discovered_targets(
     cwd: &Path,
     package_dir: &Path,
     package: Option<&PackageName>,
-) -> color_eyre::eyre::Result<Vec<(PackageName, Option<String>)>> {
+) -> color_eyre::eyre::Result<Vec<RecipeTarget>> {
     let pkgs = crate::manifest::discover(package_dir, package)?;
     if pkgs.is_empty() {
         color_eyre::eyre::bail!("no packages found under {}", package_dir.display());
@@ -234,7 +311,10 @@ fn discovered_targets(
                 "" | "." => None,
                 s => Some(s.to_string()),
             };
-            (pkg.identity().name, subdir)
+            RecipeTarget {
+                name: pkg.identity().name,
+                source: TargetSource::Manifest { subdir },
+            }
         })
         .collect())
 }
@@ -342,8 +422,8 @@ fn release_mode(
     }
 }
 
-/// Only a `VendoredByName` with no recipe is special: skip it in a tolerant
-/// sweep (`allow_missing`), else fail loudly.
+/// Only a vendored-only target with no recipe is special: it is skipped or
+/// fails, as the target says.
 #[derive(Debug, PartialEq, Eq)]
 enum RecipeAction {
     Apply,
@@ -351,15 +431,12 @@ enum RecipeAction {
     Error,
 }
 
-const fn recipe_action(mode: &ReleaseMode, has_recipe: bool, allow_missing: bool) -> RecipeAction {
-    match mode {
-        ReleaseMode::VendoredByName(_) if !has_recipe => {
-            if allow_missing {
-                RecipeAction::Skip
-            } else {
-                RecipeAction::Error
-            }
-        }
+const fn recipe_action(source: &TargetSource, has_recipe: bool) -> RecipeAction {
+    match source {
+        TargetSource::VendoredOnly { if_missing } if !has_recipe => match if_missing {
+            MissingRecipe::Skip => RecipeAction::Skip,
+            MissingRecipe::Error => RecipeAction::Error,
+        },
         _ => RecipeAction::Apply,
     }
 }

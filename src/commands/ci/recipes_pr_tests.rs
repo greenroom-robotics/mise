@@ -76,9 +76,9 @@ fn release_mode_discovered_when_no_package_filter() {
 }
 
 #[test]
-fn recipe_action_applies_for_discovered() {
+fn recipe_action_applies_for_manifest() {
     assert_eq!(
-        recipe_action(&ReleaseMode::Discovered, false, false),
+        recipe_action(&TargetSource::Manifest { subdir: None }, false),
         RecipeAction::Apply
     );
 }
@@ -86,7 +86,12 @@ fn recipe_action_applies_for_discovered() {
 #[test]
 fn recipe_action_applies_for_vendored_with_recipe() {
     assert_eq!(
-        recipe_action(&ReleaseMode::VendoredByName(pkg("x")), true, false),
+        recipe_action(
+            &TargetSource::VendoredOnly {
+                if_missing: MissingRecipe::Error
+            },
+            true
+        ),
         RecipeAction::Apply
     );
 }
@@ -94,7 +99,12 @@ fn recipe_action_applies_for_vendored_with_recipe() {
 #[test]
 fn recipe_action_errors_for_vendored_without_recipe_when_explicit() {
     assert_eq!(
-        recipe_action(&ReleaseMode::VendoredByName(pkg("x")), false, false),
+        recipe_action(
+            &TargetSource::VendoredOnly {
+                if_missing: MissingRecipe::Error
+            },
+            false
+        ),
         RecipeAction::Error
     );
 }
@@ -102,7 +112,12 @@ fn recipe_action_errors_for_vendored_without_recipe_when_explicit() {
 #[test]
 fn recipe_action_skips_for_vendored_without_recipe_when_sweeping() {
     assert_eq!(
-        recipe_action(&ReleaseMode::VendoredByName(pkg("x")), false, true),
+        recipe_action(
+            &TargetSource::VendoredOnly {
+                if_missing: MissingRecipe::Skip
+            },
+            false
+        ),
         RecipeAction::Skip
     );
 }
