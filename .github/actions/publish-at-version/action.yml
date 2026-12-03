@@ -1,0 +1,121 @@
+name: Publish packages at an externally-chosen version
+description: >-
+  Release packages at a version chosen outside them via
+  `mise ci publish-at-version`: commit their version bump on top of `sha`, tag
+  `<pkg>@<version>` there, bring it into `branch` in one atomic push (merging
+  when the branch moved meanwhile), then open or update the rolling recipes PR
+  pinned at the bump commit. A rerun reuses its own tags and refuses a tag at
+  any other commit. Sets up the mise CI environment. Requires a checkout of the
+  repo holding `sha`, with full history (fetch-depth 0).
+author: Greenroom Robotics
+
+inputs:
+  version:
+    description: Version to release every package at, no leading 'v'.
+    required: true
+  packages:
+    description: >-
+      Globs over package directories, relative to the repo root,
+      whitespace/newline-separated (e.g. `libs/gama_config*`). Each must match
+      a directory whose pixi.toml declares a [package].
+    required: true
+  sha:
+    description: Commit the release was built from. The version bump is committed on top of it.
+    required: false
+    default: ${{ github.sha }}
+  branch:
+    description: Branch the version bump is brought into.
+    required: false
+    default: ${{ github.ref_name }}
+  recipes-repo:
+    description: owner/repo of the conda recipes repository to open the PR against.
+    required: false
+    default: greenroom-robotics/ros-recipes
+  lfs-packages:
+    description: >-
+      Newline- or comma-separated package names whose recipes entry gets
+      `lfs: true`, so the recipes build pulls their Git LFS objects (scoped
+      to the package's subdir) before building. Authoritative per release: a
+      package released without being listed here has any existing `lfs: true`
+      removed from its entry.
+    required: false
+    default: ""
+  gh-app-client-id:
+    description: GitHub App client id used to mint the push and recipes PR token.
+    required: true
+  gh-app-private-key:
+    description: GitHub App private key (PEM).
+    required: true
+  azure-client-id:
+    description: AZURE_CLIENT_ID — federated identity bound to the calling repo.
+    required: true
+  azure-tenant-id:
+    description: AZURE_TENANT_ID for the channel storage account.
+    required: true
+  azure-subscription-id:
+    description: AZURE_SUBSCRIPTION_ID for the channel storage account.
+    required: true
+  mask-channels:
+    description: Mask Azure container names in the log. Set to 'false' only in private repos.
+    required: false
+    default: "true"
+
+outputs:
+  tags:
+    description: The `<pkg>@<version>` tags released, space-separated, sorted by package name.
+    value: ${{ steps.publish.outputs.tags }}
+  commit:
+    description: The version bump commit the tags name.
+    value: ${{ steps.publish.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    - id: setup
+      uses: greenroom-robotics/mise/.github/actions/setup@v9
+      with:
+        gh-app-client-id: ${{ inputs.gh-app-client-id }}
+        gh-app-private-key: ${{ inputs.gh-app-private-key }}
+        azure-client-id: ${{ inputs.azure-client-id }}
+        azure-tenant-id: ${{ inputs.azure-tenant-id }}
+        azure-subscription-id: ${{ inputs.azure-subscription-id }}
+        mask-channels: ${{ inputs.mask-channels }}
+
+    - name: Publish at version
+      id: publish
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.setup.outputs.gh-token }}
+        GITHUB_TOKEN: ${{ steps.setup.outputs.gh-token }}
+        API_TOKEN_GITHUB: ${{ steps.setup.outputs.gh-token }}
+        VERSION: ${{ inputs.version }}
+        PACKAGES: ${{ inputs.packages }}
+        SHA: ${{ inputs.sha }}
+        BRANCH: ${{ inputs.branch }}
+        RECIPES_REPO: ${{ inputs.recipes-repo }}
+        LFS_PACKAGES: ${{ inputs.lfs-packages }}
+      run: |
+        set -euo pipefail
+        # actions/checkout persists GITHUB_TOKEN in the remote's auth
+        # extraheader, and that Authorization header shadows the rewritten
+        # URL's App token. Reset it so the push goes out as the App — only
+        # the App has the branch-ruleset bypass.
+        git config --local --add "http.https://github.com/.extraheader" ""
+
+        # The globs are for the CLI to match, not the shell.
+        set -f
+        packages=($PACKAGES)
+        set +f
+
+        lfs_args=()
+        while IFS= read -r name; do
+          if [ -n "$name" ]; then lfs_args+=(--lfs-package="$name"); fi
+        done < <(printf '%s\n' "$LFS_PACKAGES" | tr ',' '\n' | tr -d '[:blank:]')
+
+        pixi run --manifest-path "$MISE_MANIFEST" mise ci publish-at-version \
+          --version="$VERSION" \
+          --sha="$SHA" \
+          --branch="$BRANCH" \
+          --recipes-repo="$RECIPES_REPO" \
+          "${lfs_args[@]+"${lfs_args[@]}"}" \
+          --package "${packages[@]}"
