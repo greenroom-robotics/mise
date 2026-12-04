@@ -1,3 +1,10 @@
+## [9.6.4](https://github.com/greenroom-robotics/mise/compare/mise@9.6.3...mise@9.6.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* Revert "fix: make changelog default to false" ([bd538ea](https://github.com/greenroom-robotics/mise/commit/bd538ea811a97f78450469920319b07abe467660))
+
 ## [9.6.2](https://github.com/greenroom-robotics/mise/compare/mise@9.6.1...mise@9.6.2) (2026-12-04)
 
 
