@@ -29,7 +29,7 @@ inputs:
   changelog:
     description: Whether to commit CHANGELOG.md back to the source repo.
     required: false
-    default: "false"
+    default: "true"
   release-branches:
     description: Comma-separated branch list for semantic-release (alpha is treated as prerelease).
     required: false
