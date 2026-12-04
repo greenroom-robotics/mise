@@ -1,3 +1,10 @@
+## [9.6.2](https://github.com/greenroom-robotics/mise/compare/mise@9.6.1...mise@9.6.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* scope a single-package release to that package's commits ([#137](https://github.com/greenroom-robotics/mise/issues/137)) ([aae54f5](https://github.com/greenroom-robotics/mise/commit/aae54f5f9748893addc15a9a69defeef924f50c3))
+
 ## [9.6.1](https://github.com/greenroom-robotics/mise/compare/mise@9.6.0...mise@9.6.1) (2026-12-03)
 
 
