@@ -323,7 +323,13 @@ impl Release {
         let Some(first) = pkgs.first() else {
             color_eyre::eyre::bail!("no packages found under {}", self.package_dir.display());
         };
-        let multi = self.package.is_none() && pkgs.len() > 1;
+        // The repo's layout picks the mode, not --package: only
+        // multi-semantic-release scopes commits to a package's directory, so
+        // one package named out of many still goes through it, as the only
+        // workspace.
+        let multi = pkgs.len() > 1
+            || (self.package.is_some()
+                && crate::manifest::discover(&self.package_dir, None)?.len() > 1);
 
         // Multi mode ignores the name; in single mode `first` is the only package.
         let tag_format = tag_format(multi, &first.identity().name);

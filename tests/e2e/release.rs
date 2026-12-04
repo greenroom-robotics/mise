@@ -282,3 +282,49 @@ fn git_assets(src: &std::path::Path) -> serde_json::Value {
         .unwrap()[1]["assets"]
         .clone()
 }
+
+#[test]
+fn one_package_of_many_releases_through_multi_semantic_release() {
+    let e2e = E2e::new();
+    e2e.respond(Shim::Npx, &[], "");
+    let src = e2e.path().join("source");
+    fs::create_dir_all(&src).unwrap();
+    write_file(&src, "pixi.toml", "[workspace]\nname = \"mono\"\n");
+    for pkg in ["liba", "nodeb"] {
+        write_file(
+            &src,
+            &format!("packages/{pkg}/pixi.toml"),
+            &package_pixi_toml(pkg, ""),
+        );
+    }
+
+    e2e.mise()
+        .current_dir(&src)
+        .args(["ci", "release", "--package-dir", "packages"])
+        .args(["--package", "nodeb"])
+        .assert()
+        .success();
+
+    // Plain semantic-release reads every commit in the repo; only
+    // multi-semantic-release scopes them to the package's directory.
+    let real = vec![
+        "npx".to_string(),
+        "--no-install".to_string(),
+        "multi-semantic-release".to_string(),
+        "--tag-format=${name}@${version}".to_string(),
+        "--deps.release=inherit".to_string(),
+    ];
+    let mut dry = real.clone();
+    dry.push("--dry-run".to_string());
+    assert_eq!(e2e.shim_calls(), vec![dry, real]);
+
+    // Only the named package is a workspace, so only it is released.
+    let root_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(src.join("package.json")).unwrap()).unwrap();
+    assert_eq!(
+        root_json["workspaces"],
+        serde_json::json!(["packages/nodeb"])
+    );
+    assert!(!src.join("packages/liba/package.json").exists());
+    assert!(!src.join("packages/liba/.releaserc").exists());
+}
