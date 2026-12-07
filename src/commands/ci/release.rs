@@ -463,10 +463,12 @@ impl Release {
         let abs_pixi = absolute(pixi);
         let abs_pkgdir = absolute(&self.package_dir);
         let mut prepare_cmd = format!(
-            "mise ci verify-siblings --pixi-toml={pixi} --package-dir={pkgdir} && \
+            "mise ci verify-siblings --pixi-toml={pixi} --package-dir={pkgdir} \
+             --recipes-repo={recipes_repo} && \
              mise ci bump-pixi --version=${{nextRelease.version}} --pixi-toml={pixi}",
             pixi = abs_pixi.display(),
             pkgdir = abs_pkgdir.display(),
+            recipes_repo = self.recipes_repo,
         );
         if let Some(extra) = &self.extra_prepare_cmd {
             prepare_cmd.push_str(" && ");

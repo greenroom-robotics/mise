@@ -322,6 +322,41 @@ fn prepare_cmd_runs_verify_siblings_before_bump() {
 }
 
 #[test]
+fn prepare_cmd_passes_the_recipes_repo_to_verify_siblings() {
+    let pixi = repo_pixi_toml();
+    let cli = TestCli::parse_from(["x", "--recipes-repo", "example/recipes"]);
+    let rc = cli
+        .release
+        .releaserc_json(
+            &pixi,
+            &pkg("mise"),
+            &Pass::Release {
+                changelog_committed: false,
+            },
+            AssetBase::WorkingDir,
+        )
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
+    let prepare = v["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p[0] == "@semantic-release/exec")
+        .unwrap()[1]["prepareCmd"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let verify = prepare
+        .split(" && ")
+        .find(|cmd| cmd.contains("verify-siblings"))
+        .expect("verify-siblings present");
+    assert!(
+        verify.contains("--recipes-repo=example/recipes"),
+        "{prepare}"
+    );
+}
+
+#[test]
 fn package_json_encodes_sibling_deps_for_msr_ordering() {
     let mut deps = std::collections::BTreeSet::new();
     deps.insert(pkg("geolocation"));

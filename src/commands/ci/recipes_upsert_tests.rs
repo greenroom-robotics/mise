@@ -786,6 +786,31 @@ fn release_errors_when_pixi_native_absent() {
 }
 
 #[test]
+fn release_updates_rosdistro_entry_without_a_pixi_native_listing() {
+    let td = tempfile::TempDir::new().unwrap();
+    let root = td.path();
+    write(
+        root,
+        "rosdistro_additional_recipes.yaml",
+        "foo_pkg:\n  url: https://github.com/example/foo_pkg.git\n  tag: 0.1.0\n  version: 0.1.0\n",
+    );
+    let (path, old_ref) = route_and_apply(
+        root,
+        &pkg("foo_pkg"),
+        &url("https://github.com/example/foo_pkg.git"),
+        &ver("0.2.0"),
+        &sha("3333333333333333333333333333333333333333"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        path,
+        std::path::Path::new("rosdistro_additional_recipes.yaml")
+    );
+    assert_eq!(old_ref, Some(OldRef::Tag("0.1.0".into())));
+}
+
+#[test]
 fn release_resolves_hyphenated_vendored_dir() {
     let td = tempfile::TempDir::new().unwrap();
     let root = td.path();
@@ -887,4 +912,68 @@ fn route_carries_only_the_facts_its_arm_records() {
             sha: sha("1111111111111111111111111111111111111111"),
         }
     );
+}
+
+/// The route of `pkg_a` in a recipes repo holding `files`.
+fn classify_with(files: &[(&str, &str)]) -> color_eyre::eyre::Result<RecipeRoute> {
+    let td = tempfile::TempDir::new().unwrap();
+    for (rel, body) in files {
+        write(td.path(), rel, body);
+    }
+    classify(td.path(), &pkg("pkg_a"))
+}
+
+#[test]
+fn classify_follows_routing_precedence() {
+    let pixi_native_listed = (
+        "pixi_native_packages.yaml",
+        "packages:\n  - name: pkg_a\n    url: https://github.com/example/pkg_a\n    rev: 0000000000000000000000000000000000000000\n",
+    );
+    let pixi_native_empty = ("pixi_native_packages.yaml", "packages:\n");
+    let rosdistro_listed = (
+        "rosdistro_additional_recipes.yaml",
+        "pkg_a:\n  url: https://github.com/example/pkg_a.git\n  tag: 0.1.0\n  version: 0.1.0\n",
+    );
+    let vendored = (
+        "vendor_recipes/pkg-a/recipe.yaml",
+        "package:\n  name: pkg-a\n",
+    );
+
+    let vendored_route = RecipeRoute::Vendored {
+        recipe_rel: std::path::PathBuf::from("vendor_recipes/pkg-a/recipe.yaml"),
+    };
+
+    assert_eq!(
+        classify_with(&[vendored, pixi_native_listed, rosdistro_listed]).unwrap(),
+        vendored_route,
+    );
+    assert_eq!(classify_with(&[vendored]).unwrap(), vendored_route);
+    assert_eq!(
+        classify_with(&[pixi_native_empty, rosdistro_listed]).unwrap(),
+        RecipeRoute::Rosdistro
+    );
+    assert_eq!(
+        classify_with(&[rosdistro_listed]).unwrap(),
+        RecipeRoute::Rosdistro
+    );
+    assert!(matches!(
+        classify_with(&[pixi_native_listed, rosdistro_listed]).unwrap(),
+        RecipeRoute::PixiNative(_)
+    ));
+    assert!(matches!(
+        classify_with(&[pixi_native_empty]).unwrap(),
+        RecipeRoute::PixiNative(_)
+    ));
+}
+
+#[test]
+fn classify_errors_when_an_unlisted_package_has_no_pixi_native_listing() {
+    let rosdistro_other = (
+        "rosdistro_additional_recipes.yaml",
+        "other:\n  url: https://github.com/example/other.git\n  tag: 0.1.0\n  version: 0.1.0\n",
+    );
+    for files in [&[][..], &[rosdistro_other][..]] {
+        let err = classify_with(files).unwrap_err().to_string();
+        assert!(err.contains("pixi_native_packages.yaml not found"), "{err}");
+    }
 }

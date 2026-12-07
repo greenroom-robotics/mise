@@ -1,5 +1,7 @@
 use super::*;
+use crate::consts::{PIXI_NATIVE_PACKAGES_YAML, ROSDISTRO_RECIPES_YAML};
 use crate::types::PackageName;
+use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -37,7 +39,7 @@ fn latest_tagged_version_orders_numeric_prereleases_numerically() {
     );
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) {
+fn git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -50,70 +52,386 @@ fn git(dir: &std::path::Path, args: &[&str]) {
     assert!(st.success(), "git {args:?} failed");
 }
 
-/// repo with packages/dep (tagged dep@1.0.0) and packages/consumer with a
-/// path dep on it. Returns (tempdir, consumer pixi.toml path).
-fn fixture() -> (TempDir, std::path::PathBuf) {
-    let tmp = TempDir::new().unwrap();
-    let root = tmp.path().to_path_buf();
-    git(&root, &["init", "-q", "-b", "main"]);
-    for (name, extra) in [
-        ("dep", String::new()),
-        (
-            "consumer",
-            "[package.run-dependencies]\ndep = { path = \"../dep\" }\n".to_string(),
-        ),
-    ] {
-        let dir = root.join("packages").join(name);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("pixi.toml"),
-            format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n{extra}"),
-        )
-        .unwrap();
+const DEP_MANIFEST: &str = r#"[workspace]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+requires-pixi = ">=0.40"
+preview = ["pixi-build"]
+
+[package]
+name = "dep"
+version = "1.0.0"
+description = "a sibling"
+
+[package.build]
+backend = { name = "pixi-build-python", version = "*" }
+
+[package.build.config]
+build-number = 0
+
+[package.host-dependencies]
+python = "*"
+
+[package.run-dependencies]
+numpy = "*"
+
+[package.target.linux-64.run-dependencies]
+libfoo = "*"
+
+[tasks]
+test = "pytest"
+
+[feature.test.dependencies]
+pytest = "*"
+
+[environments]
+test = ["test"]
+"#;
+
+fn consumer_manifest(siblings: &[&str]) -> String {
+    let mut manifest = String::from(
+        "[package]\nname = \"consumer\"\nversion = \"1.0.0\"\n\n[package.run-dependencies]\n",
+    );
+    for name in siblings {
+        writeln!(manifest, "{name} = {{ path = \"../{name}\" }}").unwrap();
     }
-    git(&root, &["add", "."]);
-    git(&root, &["commit", "-qm", "init"]);
-    git(&root, &["tag", "dep@1.0.0"]);
-    (tmp, root.join("packages/consumer/pixi.toml"))
+    manifest
 }
 
-#[test]
-fn clean_sibling_at_tag_passes() {
-    let (tmp, consumer) = fixture();
+/// A repo with packages/dep, tagged dep@1.0.0, and packages/consumer, which
+/// has a path dep on it.
+fn fixture() -> TempDir {
+    fixture_with(&["dep"])
+}
+
+/// A repo where each of `siblings` is a package tagged `<name>@1.0.0`, and
+/// packages/consumer has a path dep on each.
+fn fixture_with(siblings: &[&str]) -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    write(
+        root,
+        "packages/consumer/pixi.toml",
+        &consumer_manifest(siblings),
+    );
+    for name in siblings {
+        let manifest = DEP_MANIFEST.replace(r#"name = "dep""#, &format!(r#"name = "{name}""#));
+        write(root, &format!("packages/{name}/pixi.toml"), &manifest);
+        write(root, &format!("packages/{name}/src.py"), "print('dep')\n");
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "init"]);
+    for name in siblings {
+        git(root, &["tag", &format!("{name}@1.0.0")]);
+    }
+    tmp
+}
+
+fn write(root: &Path, rel: &str, body: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, body).unwrap();
+}
+
+/// Rewrites `rel` under the dep package with `edit` and commits it.
+fn commit_dep_edit(root: &Path, rel: &str, edit: fn(String) -> String) {
+    commit_edit(root, "dep", rel, edit);
+}
+
+/// Rewrites `rel` under `package` with `edit` and commits it. The commit
+/// fails when `edit` changes nothing.
+fn commit_edit(root: &Path, package: &str, rel: &str, edit: fn(String) -> String) {
+    let rel = format!("packages/{package}/{rel}");
+    let before = fs::read_to_string(root.join(&rel)).unwrap_or_default();
+    write(root, &rel, &edit(before));
+    git(root, &["add", "-f", "--", &rel]);
+    git(root, &["commit", "-qm", "ci: touch"]);
+}
+
+/// Which recipes-repo file lists a package.
+#[derive(Debug, Clone, Copy)]
+enum Listed {
+    Vendored,
+    Rosdistro,
+    PixiNative,
+}
+
+/// A recipes repo that lists each package as paired, with a pixi-native
+/// listing present even when it names none of them.
+fn recipes_listing(packages: &[(&str, Listed)]) -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    let mut rosdistro = String::new();
+    let mut pixi_native = String::from("packages:\n");
+    for (name, listed) in packages {
+        match listed {
+            Listed::Vendored => write(
+                tmp.path(),
+                &format!("vendor_recipes/{name}/recipe.yaml"),
+                &format!("package:\n  name: {name}\n  version: 1.0.0\n"),
+            ),
+            Listed::Rosdistro => write!(
+                rosdistro,
+                "{name}:\n  url: https://github.com/example/{name}.git\n  tag: {name}@1.0.0\n  version: 1.0.0\n"
+            )
+            .unwrap(),
+            Listed::PixiNative => write!(
+                pixi_native,
+                "  - name: {name}\n    url: https://github.com/example/{name}\n    rev: 0000000000000000000000000000000000000000\n"
+            )
+            .unwrap(),
+        }
+    }
+    write(tmp.path(), ROSDISTRO_RECIPES_YAML, &rosdistro);
+    write(tmp.path(), PIXI_NATIVE_PACKAGES_YAML, &pixi_native);
+    tmp
+}
+
+/// What `run` does for the consumer, with a local recipes repo that lists dep
+/// as `listed` in place of the clone.
+fn verify(root: &Path, listed: Listed) -> Result<()> {
+    verify_listing(root, &[("dep", listed)])
+}
+
+/// What `run` does for the consumer, with a local recipes repo built from
+/// `listing` in place of the clone.
+fn verify_listing(root: &Path, listing: &[(&str, Listed)]) -> Result<()> {
     let cmd = VerifySiblings {
-        pixi_toml: consumer,
+        pixi_toml: root.join("packages/consumer/pixi.toml"),
+        package_dir: root.join("packages"),
+        recipes_repo: "unused/unused".into(),
+    };
+    cmd.verify_against(|| Ok(recipes_listing(listing)))
+}
+
+type Edit = (&'static str, fn(String) -> String);
+
+/// Edits under the dep package that leave its pixi build unchanged.
+fn build_neutral_edits() -> [Edit; 11] {
+    [
+        ("pixi.toml", |m| {
+            m.replace(r#"test = "pytest""#, r#"test = "pytest -x""#)
+        }),
+        ("pixi.toml", |m| m.replace(">=0.40", ">=0.50")),
+        ("pixi.toml", |m| m.replace("a sibling", "the sibling")),
+        ("pixi.toml", |m| m + "# a trailing comment\n"),
+        ("pixi.toml", |m| {
+            m.replace(r#"pytest = "*""#, r#"pytest = ">=8""#)
+        }),
+        ("pixi.toml", |m| {
+            m.replace(r#"test = ["test"]"#, r#"test = { features = ["test"] }"#)
+        }),
+        ("pixi.toml", |m| {
+            m.replace(
+                "[package.build]\nbackend = { name = \"pixi-build-python\", version = \"*\" }\n",
+                "[package.build.backend]\nversion = \"*\"\nname = \"pixi-build-python\"\n",
+            )
+        }),
+        ("pixi.toml", |m| {
+            m.replace("[package.run-dependencies]\nnumpy = \"*\"\n", "")
+                .replace(
+                    "description = \"a sibling\"\n",
+                    "description = \"a sibling\"\nrun-dependencies = { numpy = \"*\" }\n",
+                )
+        }),
+        ("README.md", |_| "# dep\n".into()),
+        ("pixi.lock", |_| "version: 6\n".into()),
+        (".pixi/envs/default/conda-meta/history", |_| "x\n".into()),
+    ]
+}
+
+// The recipes repo named here cannot be cloned, so passing proves `run`
+// returns before cloning when no sibling changed since its tag.
+#[test]
+fn unchanged_siblings_pass_without_the_recipes_repo() {
+    let tmp = fixture();
+    let cmd = VerifySiblings {
+        pixi_toml: tmp.path().join("packages/consumer/pixi.toml"),
         package_dir: tmp.path().join("packages"),
+        recipes_repo: "invalid/never-cloned".into(),
     };
     assert!(cmd.run().is_ok());
 }
 
 #[test]
-fn drifted_sibling_fails_with_remedy() {
-    let (tmp, consumer) = fixture();
+fn pixi_native_sibling_ignores_edits_outside_its_build() {
+    for (rel, edit) in build_neutral_edits() {
+        let tmp = fixture();
+        commit_dep_edit(tmp.path(), rel, edit);
+        let result = verify(tmp.path(), Listed::PixiNative);
+        assert!(result.is_ok(), "edit to {rel}: {result:?}");
+    }
+}
+
+#[test]
+fn vendored_and_rosdistro_siblings_count_every_edit() {
+    for listed in [Listed::Vendored, Listed::Rosdistro] {
+        for (rel, edit) in build_neutral_edits() {
+            let tmp = fixture();
+            commit_dep_edit(tmp.path(), rel, edit);
+            let err = verify(tmp.path(), listed).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("Changed: {rel}")),
+                "{listed:?}: {err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pixi_native_sibling_fails_on_build_input_edits() {
+    let cases: [(Edit, &str); 11] = [
+        (
+            ("pixi.toml", |m| {
+                m.replace("build-number = 0", "build-number = 1")
+            }),
+            "pixi.toml [package.build.config]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m.replace(r#"["conda-forge"]"#, r#"["conda-forge", "extra"]"#)
+            }),
+            "pixi.toml [workspace]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m.replace(
+                    "[workspace]\n",
+                    "[workspace]\nchannel-priority = \"disabled\"\n",
+                )
+            }),
+            "pixi.toml [workspace]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m.replace(
+                    "[workspace]\n",
+                    "[workspace]\nexclude-newer = \"2026-01-01\"\n",
+                )
+            }),
+            "pixi.toml [workspace]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m.replace(r#"numpy = "*""#, r#"numpy = ">=2""#)
+            }),
+            "pixi.toml [package.run-dependencies]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m.replace(r#"python = "*""#, r#"python = ">=3.10""#)
+            }),
+            "pixi.toml [package.host-dependencies]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m.replace(r#"libfoo = "*""#, r#"libfoo = ">=1""#)
+            }),
+            "pixi.toml [package.target.linux-64.run-dependencies]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m + "\n[package.build-dependencies]\ncmake = \"*\"\n"
+            }),
+            "pixi.toml [package.build-dependencies]",
+        ),
+        (
+            ("pixi.toml", |m| {
+                m.replace("[package.host-dependencies]\npython = \"*\"\n", "")
+            }),
+            "pixi.toml [package.host-dependencies]",
+        ),
+        (
+            ("pixi.toml", |m| m + "\n[newtable]\nkey = 1\n"),
+            "pixi.toml [newtable]",
+        ),
+        (("src.py", |_| "print('changed')\n".into()), "src.py"),
+    ];
+    for ((rel, edit), named) in cases {
+        let tmp = fixture();
+        commit_dep_edit(tmp.path(), rel, edit);
+        let err = verify(tmp.path(), Listed::PixiNative)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(&format!("Changed: {named}.")), "{err}");
+    }
+}
+
+#[test]
+fn pixi_native_sibling_fails_on_a_version_edit_without_a_release() {
+    let tmp = fixture();
+    commit_dep_edit(tmp.path(), "pixi.toml", |m| {
+        m.replace(r#"version = "1.0.0""#, r#"version = "2.0.0""#)
+    });
+    let err = verify(tmp.path(), Listed::PixiNative)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("sibling dep (pixi-native)"), "{err}");
+    assert!(err.contains("Changed: pixi.toml [package]."), "{err}");
+}
+
+#[test]
+fn each_sibling_is_checked_against_its_own_route() {
+    let tmp = fixture_with(&["alpha", "beta"]);
+    for sibling in ["alpha", "beta"] {
+        commit_edit(tmp.path(), sibling, "README.md", |_| "# readme\n".into());
+    }
+    let err = verify_listing(
+        tmp.path(),
+        &[("alpha", Listed::PixiNative), ("beta", Listed::Rosdistro)],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("sibling beta (rosdistro)"), "{err}");
+    assert!(err.contains("Changed: README.md."), "{err}");
+    assert!(!err.contains("alpha"), "{err}");
+}
+
+#[test]
+fn drifted_sibling_fails_naming_route_tag_and_remedy() {
+    let tmp = fixture();
+    commit_dep_edit(tmp.path(), "src.py", |_| "print('changed')\n".into());
+    let err = verify(tmp.path(), Listed::PixiNative)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("sibling dep (pixi-native)"), "{err}");
+    assert!(err.contains("since dep@1.0.0"), "{err}");
+    assert!(err.contains("fix:/feat:"), "{err}");
+}
+
+// A source file renamed to markdown is a deleted build input, even though
+// the path it now has is one a pixi build ignores.
+#[test]
+fn pixi_native_sibling_fails_when_a_source_moves_to_an_ignored_path() {
+    let tmp = fixture();
     let root = tmp.path();
-    fs::write(root.join("packages/dep/src.py"), "changed").unwrap();
-    git(root, &["add", "."]);
-    git(root, &["commit", "-qm", "refactor: drift"]);
-    let cmd = VerifySiblings {
-        pixi_toml: consumer,
-        package_dir: root.join("packages"),
-    };
-    let err = cmd.run().unwrap_err().to_string();
-    assert!(err.contains("dep"), "names the sibling: {err}");
-    assert!(err.contains("dep@1.0.0"), "names the tag: {err}");
+    git(root, &["mv", "packages/dep/src.py", "packages/dep/src.md"]);
+    git(root, &["commit", "-qm", "docs: move"]);
+    let err = verify(root, Listed::PixiNative).unwrap_err().to_string();
+    assert!(err.contains("Changed: src.py."), "{err}");
 }
 
 #[test]
 fn never_released_sibling_fails() {
-    let (tmp, consumer) = fixture();
-    let root = tmp.path();
-    git(root, &["tag", "-d", "dep@1.0.0"]);
-    let cmd = VerifySiblings {
-        pixi_toml: consumer,
-        package_dir: root.join("packages"),
-    };
-    let err = cmd.run().unwrap_err().to_string();
+    let tmp = fixture();
+    git(tmp.path(), &["tag", "-d", "dep@1.0.0"]);
+    let err = verify(tmp.path(), Listed::PixiNative)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("never been released") || err.contains("no release tag"));
+}
+
+// The recipes repo named here cannot be cloned, so passing proves `run`
+// returns before cloning when the package has no path deps.
+#[test]
+fn package_without_path_deps_passes_without_the_recipes_repo() {
+    let tmp = fixture();
+    let cmd = VerifySiblings {
+        pixi_toml: tmp.path().join("packages/dep/pixi.toml"),
+        package_dir: tmp.path().join("packages"),
+        recipes_repo: "invalid/never-cloned".into(),
+    };
+    assert!(cmd.run().is_ok());
 }
 
 // A tag we cannot order still means "released". Returning None here makes

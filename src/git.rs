@@ -50,19 +50,38 @@ fn yes_no(cwd: &Path, args: &[&OsStr]) -> color_eyre::eyre::Result<bool> {
     }
 }
 
-/// Whether `path` is byte-identical between revs `from` and `to`.
-pub fn is_clean(cwd: &Path, from: &str, to: &str, path: &Path) -> color_eyre::eyre::Result<bool> {
-    yes_no(
-        cwd,
-        &[
-            OsStr::new("diff"),
-            OsStr::new("--quiet"),
-            OsStr::new(from),
-            OsStr::new(to),
-            OsStr::new("--"),
-            path.as_os_str(),
-        ],
-    )
+/// Files under `cwd` that differ between revs `from` and `to`, relative to
+/// `cwd`. A renamed file is listed under both its old and its new path.
+pub fn changed_paths(cwd: &Path, from: &str, to: &str) -> color_eyre::eyre::Result<Vec<String>> {
+    let args = [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--relative",
+        "-z",
+        from,
+        to,
+        "--",
+    ];
+    Ok(process::capture_in(cwd, "git", &args)?
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// Contents of `path`, relative to `cwd`, as committed at `rev`; `None` when
+/// `rev` has no such file or does not resolve.
+pub fn file_at(cwd: &Path, rev: &str, path: &str) -> color_eyre::eyre::Result<Option<String>> {
+    let object = format!("{rev}:./{path}");
+    let args = ["rev-parse", "--quiet", "--verify", &object];
+    match process::capture_probe_in(cwd, "git", &args)? {
+        Captured::Output(blob) => {
+            process::capture_in(cwd, "git", &["cat-file", "blob", blob.trim()]).map(Some)
+        }
+        Captured::Failed { code: Some(1), .. } => Ok(None),
+        Captured::Failed { code, stderr, .. } => Err(failure(&args, code, &stderr)),
+    }
 }
 
 /// Whether nothing is staged in the index relative to HEAD — `git commit`

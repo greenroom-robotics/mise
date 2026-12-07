@@ -48,24 +48,65 @@ fn nothing_staged_detects_no_pending_index_changes() {
     assert!(!nothing_staged(repo).unwrap());
 }
 
-#[test]
-fn is_clean_distinguishes_untouched_from_changed_paths() {
+/// A repo tagged `base` with `a/f`, `a/g` and `b/f`, then a commit that
+/// edits `a/f` and renames `a/g` to `a/h`.
+fn repo_with_changes_since_base() -> tempfile::TempDir {
     let td = temp_repo();
     let repo = td.path();
     std::fs::create_dir_all(repo.join("a")).unwrap();
     std::fs::create_dir_all(repo.join("b")).unwrap();
     std::fs::write(repo.join("a/f"), "1\n").unwrap();
+    std::fs::write(repo.join("a/g"), "kept\n").unwrap();
     std::fs::write(repo.join("b/f"), "1\n").unwrap();
     process::run_in(repo, "git", &["add", "-A"]).unwrap();
     commit(repo, &["-m", "base"]);
     process::run_in(repo, "git", &["tag", "base"]).unwrap();
 
     std::fs::write(repo.join("a/f"), "2\n").unwrap();
+    process::run_in(repo, "git", &["mv", "a/g", "a/h"]).unwrap();
     process::run_in(repo, "git", &["add", "-A"]).unwrap();
     commit(repo, &["-m", "touch a"]);
+    td
+}
 
-    assert!(!is_clean(repo, "base", "HEAD", Path::new("a")).unwrap());
-    assert!(is_clean(repo, "base", "HEAD", Path::new("b")).unwrap());
+#[test]
+fn changed_paths_lists_changes_under_cwd_relative_to_it() {
+    let td = repo_with_changes_since_base();
+    let repo = td.path();
+    assert_eq!(
+        changed_paths(&repo.join("a"), "base", "HEAD").unwrap(),
+        ["f", "g", "h"]
+    );
+    assert_eq!(
+        changed_paths(&repo.join("b"), "base", "HEAD").unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn changed_paths_lists_a_file_named_like_a_rev() {
+    let td = temp_repo();
+    let repo = td.path();
+    std::fs::write(repo.join("HEAD"), "1\n").unwrap();
+    process::run_in(repo, "git", &["add", "-A"]).unwrap();
+    commit(repo, &["-m", "base"]);
+    process::run_in(repo, "git", &["tag", "base"]).unwrap();
+    std::fs::write(repo.join("HEAD"), "2\n").unwrap();
+    process::run_in(repo, "git", &["add", "-A"]).unwrap();
+    commit(repo, &["-m", "touch HEAD"]);
+
+    assert_eq!(changed_paths(repo, "base", "HEAD").unwrap(), ["HEAD"]);
+}
+
+#[test]
+fn file_at_reads_a_committed_file_and_reports_a_missing_one() {
+    let td = repo_with_changes_since_base();
+    let a = td.path().join("a");
+    std::fs::write(a.join("f"), "uncommitted\n").unwrap();
+    assert_eq!(file_at(&a, "base", "f").unwrap().as_deref(), Some("1\n"));
+    assert_eq!(file_at(&a, "HEAD", "f").unwrap().as_deref(), Some("2\n"));
+    assert_eq!(file_at(&a, "base", "h").unwrap(), None);
+    assert_eq!(file_at(&a, "no-such-rev", "f").unwrap(), None);
 }
 
 #[test]
