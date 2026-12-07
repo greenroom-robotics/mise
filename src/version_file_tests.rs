@@ -119,6 +119,23 @@ fn a_crate_beside_pixi_toml_bumps_cargo_toml_and_its_local_lock_entry() {
 }
 
 #[test]
+fn applying_a_plan_writes_and_returns_only_the_files_it_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pixi = tmp.path().join("pixi.toml");
+    write(tmp.path(), "pixi.toml", &package_toml("pkg", "2.0.0"));
+    write(tmp.path(), "Cargo.toml", &package_toml("foo", "1.0.0"));
+
+    let plan = BumpPlan::default()
+        .bump(&resolve(&pixi).unwrap(), &ver("2.0.0"))
+        .unwrap();
+    assert!(!plan.is_applied().unwrap());
+    assert_eq!(plan.apply().unwrap(), vec![tmp.path().join("Cargo.toml")]);
+    assert!(plan.is_applied().unwrap());
+    assert_eq!(plan.apply().unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(read(tmp.path(), "Cargo.toml"), package_toml("foo", "2.0.0"));
+}
+
+#[test]
 fn cargo_files_get_a_short_version_in_full() {
     let tmp = tempfile::tempdir().unwrap();
     let pixi = tmp.path().join("pixi.toml");

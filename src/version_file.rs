@@ -459,12 +459,29 @@ impl BumpPlan {
             .map(|(file, planned)| format!("{file} to version {}", planned.spelling))
     }
 
-    /// Writes every planned file and returns their paths.
+    /// Whether every planned file already holds its planned contents.
+    pub fn is_applied(&self) -> Result<bool> {
+        Ok(self.changes()?.is_empty())
+    }
+
+    /// Writes each planned file whose contents differ from its planned ones
+    /// and returns their paths.
     pub fn apply(&self) -> Result<Vec<PathBuf>> {
-        self.bodies
-            .iter()
-            .map(|(FilePath(path), body)| write(path, body).map(|()| path.clone()))
+        self.changes()?
+            .into_iter()
+            .map(|(path, body)| write(path, body).map(|()| path.to_path_buf()))
             .collect()
+    }
+
+    /// The planned files whose contents differ from their planned ones.
+    fn changes(&self) -> Result<Vec<(&Path, &str)>> {
+        let mut changes = Vec::new();
+        for (path, body) in &self.bodies {
+            if read(path)? != *body {
+                changes.push((path.as_path(), body.as_str()));
+            }
+        }
+        Ok(changes)
     }
 }
 

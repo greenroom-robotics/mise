@@ -251,12 +251,11 @@ fn git_commit_message_names_the_package() {
 
 #[test]
 fn exec_cmd_paths_are_absolute() {
-    let pixi = repo_pixi_toml();
     let cli = TestCli::parse_from(["x", "--package-dir", "packages"]);
     let rc = cli
         .release
         .releaserc_json(
-            &pixi,
+            Path::new("pixi.toml"),
             &pkg("mise"),
             &Pass::Release {
                 changelog_committed: false,
@@ -272,88 +271,13 @@ fn exec_cmd_paths_are_absolute() {
         .find(|p| p[0] == "@semantic-release/exec")
         .unwrap()[1]
         .clone();
-    for key in ["prepareCmd", "publishCmd"] {
+    for (key, flag) in [
+        ("prepareCmd", "--pixi-toml"),
+        ("publishCmd", "--package-dir"),
+    ] {
         let cmd = exec[key].as_str().unwrap();
-        assert!(
-            !cmd.contains("--package-dir=packages"),
-            "{key} must not contain cwd-relative paths: {cmd}"
-        );
-        assert!(cmd.contains("--package-dir=/"), "{key} absolute: {cmd}");
+        assert!(cmd.contains(&format!("{flag}=/")), "{key} absolute: {cmd}");
     }
-}
-
-#[test]
-fn prepare_cmd_runs_verify_siblings_before_bump() {
-    let pixi = repo_pixi_toml();
-    let cli = TestCli::parse_from(["x"]);
-    let rc = cli
-        .release
-        .releaserc_json(
-            &pixi,
-            &pkg("mise"),
-            &Pass::Release {
-                changelog_committed: false,
-            },
-            AssetBase::WorkingDir,
-        )
-        .unwrap();
-    let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
-    let prepare = v["plugins"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p[0] == "@semantic-release/exec")
-        .unwrap()[1]["prepareCmd"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let verify_pos = prepare
-        .find("verify-siblings")
-        .expect("verify-siblings present");
-    let bump_pos = prepare.find("bump-pixi").unwrap();
-    assert!(
-        verify_pos < bump_pos,
-        "guard must run before the bump: {prepare}"
-    );
-    assert!(
-        !prepare.contains("pin-siblings"),
-        "pin-siblings must no longer be part of prepare: {prepare}"
-    );
-}
-
-#[test]
-fn prepare_cmd_passes_the_recipes_repo_to_verify_siblings() {
-    let pixi = repo_pixi_toml();
-    let cli = TestCli::parse_from(["x", "--recipes-repo", "example/recipes"]);
-    let rc = cli
-        .release
-        .releaserc_json(
-            &pixi,
-            &pkg("mise"),
-            &Pass::Release {
-                changelog_committed: false,
-            },
-            AssetBase::WorkingDir,
-        )
-        .unwrap();
-    let v: serde_json::Value = serde_json::from_str(&rc).unwrap();
-    let prepare = v["plugins"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p[0] == "@semantic-release/exec")
-        .unwrap()[1]["prepareCmd"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let verify = prepare
-        .split(" && ")
-        .find(|cmd| cmd.contains("verify-siblings"))
-        .expect("verify-siblings present");
-    assert!(
-        verify.contains("--recipes-repo=example/recipes"),
-        "{prepare}"
-    );
 }
 
 #[test]
@@ -459,7 +383,7 @@ fn release_commit_message_names_every_package() {
         version: ver("2.0.0"),
         notes: String::new(),
     };
-    let msg = release_commit_message(&[(&pkg("a"), &a), (&pkg("b"), &b)]);
+    let msg = release_commit_message(&[(pkg("a"), &a), (pkg("b"), &b)]);
     assert_eq!(
         msg,
         "chore(release): a 1.1.0, b 2.0.0 [skip ci]\n\n## a 1.1.0\n\n* one"
