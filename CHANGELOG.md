@@ -1,3 +1,10 @@
+## [9.7.0](https://github.com/greenroom-robotics/mise/compare/mise@9.6.4...mise@9.7.0) (2026-12-07)
+
+
+### Features
+
+* relax sibling guard to build inputs for pixi-native siblings ([#138](https://github.com/greenroom-robotics/mise/issues/138)) ([c39e12c](https://github.com/greenroom-robotics/mise/commit/c39e12c3639a46f184091c1b92327b91553f6a76))
+
 ## [9.6.4](https://github.com/greenroom-robotics/mise/compare/mise@9.6.3...mise@9.6.4) (2026-12-04)
 
 
