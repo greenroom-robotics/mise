@@ -1,3 +1,10 @@
+## [9.7.1](https://github.com/greenroom-robotics/mise/compare/mise@9.7.0...mise@9.7.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* verify siblings before pushing and resume untagged release bumps ([#139](https://github.com/greenroom-robotics/mise/issues/139)) ([d02217a](https://github.com/greenroom-robotics/mise/commit/d02217a93c7dc8fd4f00a7ecc7c95a0a68348a19))
+
 ## [9.7.0](https://github.com/greenroom-robotics/mise/compare/mise@9.6.4...mise@9.7.0) (2026-12-07)
 
 
