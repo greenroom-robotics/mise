@@ -5,7 +5,6 @@
 //! they are used.
 
 /// Default `owner/repo` of the conda recipes repository.
-/// (`ci release --recipes-repo`, `ci recipes-pr --recipes-repo`.)
 pub const RECIPES_REPO: &str = "greenroom-robotics/ros-recipes";
 
 /// Branch every repo we automate treats as the trunk: the base of PRs we

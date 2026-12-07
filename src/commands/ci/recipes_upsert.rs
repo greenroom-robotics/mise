@@ -422,13 +422,99 @@ pub(crate) struct PixiEntryOpts<'a> {
     pub lfs: bool,
 }
 
-/// Decide where a release for `package` lands, reading the cloned recipes repo.
+/// Which file of the recipes repo builds a package.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RecipeRoute {
+    /// A hand-authored recipe at `recipe_rel`, which may be the hyphenated
+    /// spelling of the package name.
+    Vendored { recipe_rel: PathBuf },
+    /// An entry in `rosdistro_additional_recipes.yaml`.
+    Rosdistro,
+    /// An entry in `pixi_native_packages.yaml`, existing or yet to be added.
+    PixiNative(PixiNativeListingExists),
+}
+
+impl std::fmt::Display for RecipeRoute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Vendored { .. } => "vendored",
+            Self::Rosdistro => "rosdistro",
+            Self::PixiNative(_) => "pixi-native",
+        })
+    }
+}
+
+/// Witness that the recipes repo has a `pixi_native_packages.yaml`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PixiNativeListingExists(());
+
+/// What `pixi_native_packages.yaml` says about a package.
+enum PixiNativeListing {
+    FileMissing,
+    Listed,
+    Unlisted,
+}
+
+/// Decide which recipe builds `package`, reading the cloned recipes repo.
 ///
-/// Routing (first match wins):
-///  1. `vendor_recipes/<package>/recipe.yaml` exists -> patch it (version + rev).
-///  2. package already has an entry in `pixi_native_packages.yaml` -> update there.
-///  3. package already has an entry in `rosdistro_additional_recipes.yaml` -> update there.
-///  4. otherwise (brand-new) -> default to `pixi_native_packages.yaml`.
+/// First match wins:
+///  1. `vendor_recipes/<package>/recipe.yaml` exists -> vendored.
+///  2. package already has an entry in `pixi_native_packages.yaml` -> pixi-native.
+///  3. package already has an entry in `rosdistro_additional_recipes.yaml` -> rosdistro.
+///  4. otherwise (brand-new) -> pixi-native, an error when
+///     `pixi_native_packages.yaml` does not exist to add the entry to.
+pub(crate) fn classify(
+    recipes_root: &Path,
+    package: &PackageName,
+) -> color_eyre::eyre::Result<RecipeRoute> {
+    if let Some(recipe_rel) = vendored_recipe_path(recipes_root, package) {
+        return Ok(RecipeRoute::Vendored { recipe_rel });
+    }
+    let pixi_native = pixi_native_listing(recipes_root, package)?;
+    let in_rosdistro = listed_in_rosdistro(recipes_root, package)?;
+    match (pixi_native, in_rosdistro) {
+        (PixiNativeListing::Listed, _) | (PixiNativeListing::Unlisted, false) => {
+            Ok(RecipeRoute::PixiNative(PixiNativeListingExists(())))
+        }
+        (_, true) => Ok(RecipeRoute::Rosdistro),
+        (PixiNativeListing::FileMissing, false) => color_eyre::eyre::bail!(
+            "{} not found in recipes repo; cannot add pixi-native entry for {package}",
+            recipes_root
+                .join(crate::consts::PIXI_NATIVE_PACKAGES_YAML)
+                .display()
+        ),
+    }
+}
+
+fn pixi_native_listing(
+    recipes_root: &Path,
+    package: &PackageName,
+) -> color_eyre::eyre::Result<PixiNativeListing> {
+    let path = recipes_root.join(crate::consts::PIXI_NATIVE_PACKAGES_YAML);
+    let Some(text) = read_if_exists(&path)? else {
+        return Ok(PixiNativeListing::FileMissing);
+    };
+    let listed = crate::types::pixi_native_has_entry(&text, package)
+        .with_context(|| format!("parsing {}", path.display()))?;
+    Ok(if listed {
+        PixiNativeListing::Listed
+    } else {
+        PixiNativeListing::Unlisted
+    })
+}
+
+fn listed_in_rosdistro(
+    recipes_root: &Path,
+    package: &PackageName,
+) -> color_eyre::eyre::Result<bool> {
+    let path = recipes_root.join(crate::consts::ROSDISTRO_RECIPES_YAML);
+    Ok(read_if_exists(&path)?
+        .as_deref()
+        .is_some_and(|text| rosdistro_has_entry(text, package)))
+}
+
+/// Decide where a release for `package` lands: the [`classify`]d recipe,
+/// filled in with what this release pins.
 ///
 /// Pure decision plus reads: nothing here writes.
 pub(crate) fn route(
@@ -439,51 +525,27 @@ pub(crate) fn route(
     sha: &Sha40,
     pixi: PixiEntryOpts<'_>,
 ) -> color_eyre::eyre::Result<ReleaseTarget> {
-    if let Some(recipe_rel) = vendored_recipe_path(recipes_root, package) {
-        return Ok(ReleaseTarget::Vendored {
+    match classify(recipes_root, package)? {
+        RecipeRoute::Vendored { recipe_rel } => Ok(ReleaseTarget::Vendored {
             recipe_rel,
             version: version.clone(),
             sha: sha.clone(),
-        });
-    }
-
-    let pixi_native_abs = recipes_root.join(crate::consts::PIXI_NATIVE_PACKAGES_YAML);
-    let rosdistro_abs = recipes_root.join(crate::consts::ROSDISTRO_RECIPES_YAML);
-
-    let pixi_native_text = read_if_exists(&pixi_native_abs)?;
-    let rosdistro_text = read_if_exists(&rosdistro_abs)?;
-    let in_pixi_native = match pixi_native_text.as_deref() {
-        Some(t) => crate::types::pixi_native_has_entry(t, package)
-            .with_context(|| format!("parsing {}", pixi_native_abs.display()))?,
-        None => false,
-    };
-    let in_rosdistro = rosdistro_text
-        .as_deref()
-        .is_some_and(|t| rosdistro_has_entry(t, package));
-
-    if in_rosdistro && !in_pixi_native {
-        return Ok(ReleaseTarget::Rosdistro {
+        }),
+        RecipeRoute::Rosdistro => Ok(ReleaseTarget::Rosdistro {
             package: package.clone(),
             url: url.clone(),
             tag: ReleaseTag::new(package, version),
             version: version.clone(),
             subdir: pixi.subdir.map(str::to_string),
-        });
+        }),
+        RecipeRoute::PixiNative(_) => Ok(ReleaseTarget::PixiNative {
+            package: package.clone(),
+            url: url.clone(),
+            sha: sha.clone(),
+            subdir: pixi.subdir.map(str::to_string),
+            lfs: pixi.lfs,
+        }),
     }
-
-    // The file has to exist to append to; fail here rather than in the write stage.
-    color_eyre::eyre::ensure!(
-        pixi_native_text.is_some(),
-        "{} not found in recipes repo; cannot add pixi-native entry for {package}",
-        pixi_native_abs.display()
-    );
-    Ok(ReleaseTarget::PixiNative {
-        package: package.clone(),
-        url: url.clone(),
-        sha: sha.clone(),
-        subdir: pixi.subdir.map(str::to_string),
-        lfs: pixi.lfs,
-    })
 }
 
 fn read_if_exists(path: &Path) -> color_eyre::eyre::Result<Option<String>> {
