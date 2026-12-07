@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use super::release_plan::{Pending, Recorded, ReleasePlan, VerifiedPlan};
+use super::verify_siblings::clone_recipes_repo;
 use crate::manifest::Package;
 use crate::types::{PackageName, ReleaseTag, Version};
 use crate::version_file::{BumpPlan, VersionFiles};
@@ -52,13 +54,6 @@ impl AssetBase {
     }
 }
 
-/// What the record plugin wrote for one package in the dry-run pass.
-#[derive(Debug, Clone, serde::Deserialize)]
-struct Recorded {
-    version: Version,
-    notes: String,
-}
-
 /// Prepend `notes` to a CHANGELOG.md the way @semantic-release/changelog does.
 fn prepend_changelog(existing: &str, notes: &str) -> String {
     let existing = existing.trim();
@@ -69,7 +64,7 @@ fn prepend_changelog(existing: &str, notes: &str) -> String {
     }
 }
 
-fn release_commit_message(releases: &[(&PackageName, &Recorded)]) -> String {
+fn release_commit_message(releases: &[(PackageName, &Recorded)]) -> String {
     let subject = releases
         .iter()
         .map(|(name, rel)| format!("{name} {}", rel.version))
@@ -226,44 +221,34 @@ fn release_branch() -> color_eyre::eyre::Result<String> {
     Ok(branch)
 }
 
-/// Packages the dry-run pass recorded a next release for, in `pkgs` order.
-fn read_recorded<'p>(
-    dir: &Path,
-    pkgs: &'p [Package],
-) -> color_eyre::eyre::Result<Vec<(&'p Package, Recorded)>> {
-    let mut out = Vec::new();
-    for pkg in pkgs {
-        let path = dir.join(format!("{}.json", pkg.identity().name));
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let rec: Recorded =
-            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-        out.push((pkg, rec));
-    }
-    Ok(out)
-}
-
-/// Every version file of each released package, bumped to its recorded
+/// Every version file of each pending package, bumped to its recorded
 /// version.
-fn plan_version_bumps(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<BumpPlan> {
-    releases
+fn plan_version_bumps(pending: &[Pending]) -> color_eyre::eyre::Result<BumpPlan> {
+    pending
         .iter()
-        .try_fold(BumpPlan::default(), |plan, (pkg, rel)| {
-            plan.bump(&VersionFiles::resolve(pkg)?, &rel.version)
-        })
+        .try_fold(BumpPlan::default(), |plan, release| release.bump(plan))
 }
 
-fn prepend_changelogs(releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<Vec<PathBuf>> {
-    releases
+fn prepend_changelogs(pending: &[Pending]) -> color_eyre::eyre::Result<Vec<PathBuf>> {
+    pending
         .iter()
-        .map(|(pkg, rel)| {
-            let changelog = pkg.dir.join("CHANGELOG.md");
+        .map(|release| {
+            let changelog = release.pkg().dir.join("CHANGELOG.md");
             let existing = std::fs::read_to_string(&changelog).unwrap_or_default();
-            std::fs::write(&changelog, prepend_changelog(&existing, &rel.notes))
-                .with_context(|| format!("writing {}", changelog.display()))?;
+            std::fs::write(
+                &changelog,
+                prepend_changelog(&existing, &release.recorded().notes),
+            )
+            .with_context(|| format!("writing {}", changelog.display()))?;
             Ok(changelog)
         })
+        .collect()
+}
+
+fn release_subjects<'a>(pending: &'a [Pending]) -> Vec<(PackageName, &'a Recorded)> {
+    pending
+        .iter()
+        .map(|release| (release.name(), release.recorded()))
         .collect()
 }
 
@@ -366,26 +351,10 @@ impl Release {
         }
         ensure_root_workspaces(Path::new("package.json"), &workspace_globs)?;
 
-        // One release commit for every package released this run, made before
-        // any tag exists so all tags land on it. semantic-release only ever
-        // sees a clean tree afterwards: bump-pixi rewrites the same version and
-        // @semantic-release/git commits nothing when no asset changed.
-        let record_dir = tempfile::tempdir()?;
-        std::fs::write(record_dir.path().join("record_release.js"), RECORD_PLUGIN)?;
-        self.write_releasercs(
-            &pkgs,
-            &Pass::Record {
-                dir: record_dir.path(),
-            },
-            AssetBase::PackageDir,
-        )?;
-        let mut dry_argv = argv.clone();
-        dry_argv.push("--dry-run".to_string());
-        crate::process::run("npx", &dry_argv)?;
-        let releases = read_recorded(record_dir.path(), &pkgs)?;
-        if !releases.is_empty() {
-            self.commit_release(&releases)?;
-        }
+        let record_dir = self.record_releases(&pkgs, &argv)?;
+        let plan = ReleasePlan::read(record_dir.path(), &pkgs)?
+            .verify(&self.package_dir, || clone_recipes_repo(&self.recipes_repo))?;
+        self.commit_release(plan)?;
 
         // ponytail: --extra-git-asset / --extra-prepare-cmd still dirty the
         // tree per package in this pass and so still commit per package.
@@ -413,15 +382,43 @@ impl Release {
         Ok(())
     }
 
-    fn commit_release(&self, releases: &[(&Package, Recorded)]) -> color_eyre::eyre::Result<()> {
-        let mut files = plan_version_bumps(releases)?.apply()?;
-        if self.changelog {
-            files.extend(prepend_changelogs(releases)?);
+    /// Runs the dry-run pass, whose record plugin writes each package's next
+    /// release into the returned directory.
+    fn record_releases(
+        &self,
+        pkgs: &[Package],
+        argv: &[String],
+    ) -> color_eyre::eyre::Result<tempfile::TempDir> {
+        let record_dir = tempfile::tempdir()?;
+        std::fs::write(record_dir.path().join("record_release.js"), RECORD_PLUGIN)?;
+        self.write_releasercs(
+            pkgs,
+            &Pass::Record {
+                dir: record_dir.path(),
+            },
+            AssetBase::PackageDir,
+        )?;
+        let mut dry_argv = argv.to_vec();
+        dry_argv.push("--dry-run".to_string());
+        crate::process::run("npx", &dry_argv)?;
+        Ok(record_dir)
+    }
+
+    /// One release commit for every package whose bump is not committed yet,
+    /// made before any tag exists so all tags land on it. semantic-release
+    /// only ever sees a clean tree afterwards: bump-pixi rewrites the same
+    /// version and @semantic-release/git commits nothing when no asset
+    /// changed.
+    fn commit_release(&self, plan: VerifiedPlan) -> color_eyre::eyre::Result<()> {
+        let pending = plan.pending()?;
+        if pending.is_empty() {
+            return Ok(());
         }
-        let names: Vec<PackageName> = releases.iter().map(|(p, _)| p.identity().name).collect();
-        let subjects: Vec<(&PackageName, &Recorded)> =
-            names.iter().zip(releases.iter().map(|(_, r)| r)).collect();
-        commit_and_push(&files, &release_commit_message(&subjects))
+        let mut files = plan_version_bumps(&pending)?.apply()?;
+        if self.changelog {
+            files.extend(prepend_changelogs(&pending)?);
+        }
+        commit_and_push(&files, &release_commit_message(&release_subjects(&pending)))
     }
 
     fn publish_cmd(&self, abs_pkgdir: &Path, pkg_name: &PackageName) -> String {
@@ -463,12 +460,8 @@ impl Release {
         let abs_pixi = absolute(pixi);
         let abs_pkgdir = absolute(&self.package_dir);
         let mut prepare_cmd = format!(
-            "mise ci verify-siblings --pixi-toml={pixi} --package-dir={pkgdir} \
-             --recipes-repo={recipes_repo} && \
-             mise ci bump-pixi --version=${{nextRelease.version}} --pixi-toml={pixi}",
-            pixi = abs_pixi.display(),
-            pkgdir = abs_pkgdir.display(),
-            recipes_repo = self.recipes_repo,
+            "mise ci bump-pixi --version=${{nextRelease.version}} --pixi-toml={}",
+            abs_pixi.display(),
         );
         if let Some(extra) = &self.extra_prepare_cmd {
             prepare_cmd.push_str(" && ");

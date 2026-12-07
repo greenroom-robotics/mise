@@ -7,9 +7,10 @@ pub mod publish_at_version;
 pub mod recipes_pr;
 pub mod recipes_upsert;
 pub mod release;
+mod release_plan;
 pub mod siblings;
 pub mod test;
-pub mod verify_siblings;
+mod verify_siblings;
 mod yaml_block;
 
 use build::Build;
@@ -18,7 +19,6 @@ use publish_at_version::PublishAtVersion;
 use recipes_pr::RecipesPr;
 use release::Release;
 use test::Test;
-use verify_siblings::VerifySiblings;
 
 #[derive(Subcommand, Debug)]
 pub enum Ci {
@@ -37,8 +37,6 @@ pub enum Ci {
     BumpPixi(BumpPixi),
     /// Callback invoked by semantic-release publish hook to open the recipes-repo PR. Not for direct use.
     RecipesPr(RecipesPr),
-    /// Callback invoked by semantic-release prepare hook to check sibling path deps against their release tags. Not for direct use.
-    VerifySiblings(VerifySiblings),
 }
 
 impl Ci {
@@ -50,7 +48,6 @@ impl Ci {
             Self::PublishAtVersion(c) => c.run(),
             Self::BumpPixi(c) => c.run(),
             Self::RecipesPr(c) => c.run(),
-            Self::VerifySiblings(c) => c.run(),
         }
     }
 }

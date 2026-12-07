@@ -187,21 +187,32 @@ fn recipes_listing(packages: &[(&str, Listed)]) -> TempDir {
     tmp
 }
 
-/// What `run` does for the consumer, with a local recipes repo that lists dep
-/// as `listed` in place of the clone.
+fn names(names: &[&str]) -> BTreeSet<PackageName> {
+    names
+        .iter()
+        .map(|n| PackageName::new(*n).unwrap())
+        .collect()
+}
+
+/// Verifies a release of the consumer alone, with a local recipes repo that
+/// lists dep as `listed` in place of the clone.
 fn verify(root: &Path, listed: Listed) -> Result<()> {
     verify_listing(root, &[("dep", listed)])
 }
 
-/// What `run` does for the consumer, with a local recipes repo built from
-/// `listing` in place of the clone.
+/// Verifies a release of the consumer alone, with a local recipes repo built
+/// from `listing` in place of the clone.
 fn verify_listing(root: &Path, listing: &[(&str, Listed)]) -> Result<()> {
-    let cmd = VerifySiblings {
-        pixi_toml: root.join("packages/consumer/pixi.toml"),
-        package_dir: root.join("packages"),
-        recipes_repo: "unused/unused".into(),
-    };
-    cmd.verify_against(|| Ok(recipes_listing(listing)))
+    verify_unreleased_siblings(&root.join("packages"), &names(&["consumer"]), || {
+        Ok(recipes_listing(listing))
+    })
+}
+
+/// Verifies a release of `releasing` where cloning the recipes repo fails.
+fn verify_without_recipes(root: &Path, releasing: &[&str]) -> Result<()> {
+    verify_unreleased_siblings(&root.join("packages"), &names(releasing), || {
+        color_eyre::eyre::bail!("cloned the recipes repo")
+    })
 }
 
 type Edit = (&'static str, fn(String) -> String);
@@ -240,17 +251,27 @@ fn build_neutral_edits() -> [Edit; 11] {
     ]
 }
 
-// The recipes repo named here cannot be cloned, so passing proves `run`
-// returns before cloning when no sibling changed since its tag.
 #[test]
 fn unchanged_siblings_pass_without_the_recipes_repo() {
     let tmp = fixture();
-    let cmd = VerifySiblings {
-        pixi_toml: tmp.path().join("packages/consumer/pixi.toml"),
-        package_dir: tmp.path().join("packages"),
-        recipes_repo: "invalid/never-cloned".into(),
-    };
-    assert!(cmd.run().is_ok());
+    let result = verify_without_recipes(tmp.path(), &["consumer"]);
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn a_drifted_sibling_releasing_with_its_consumer_passes_without_the_recipes_repo() {
+    let tmp = fixture();
+    commit_dep_edit(tmp.path(), "src.py", |_| "print('changed')\n".into());
+    let result = verify_without_recipes(tmp.path(), &["consumer", "dep"]);
+    assert!(result.is_ok(), "{result:?}");
+}
+
+#[test]
+fn a_never_released_sibling_releasing_with_its_consumer_passes() {
+    let tmp = fixture();
+    git(tmp.path(), &["tag", "-d", "dep@1.0.0"]);
+    let result = verify_without_recipes(tmp.path(), &["consumer", "dep"]);
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]
@@ -421,21 +442,16 @@ fn never_released_sibling_fails() {
     assert!(err.contains("never been released") || err.contains("no release tag"));
 }
 
-// The recipes repo named here cannot be cloned, so passing proves `run`
-// returns before cloning when the package has no path deps.
 #[test]
 fn package_without_path_deps_passes_without_the_recipes_repo() {
     let tmp = fixture();
-    let cmd = VerifySiblings {
-        pixi_toml: tmp.path().join("packages/dep/pixi.toml"),
-        package_dir: tmp.path().join("packages"),
-        recipes_repo: "invalid/never-cloned".into(),
-    };
-    assert!(cmd.run().is_ok());
+    commit_dep_edit(tmp.path(), "src.py", |_| "print('changed')\n".into());
+    let result = verify_without_recipes(tmp.path(), &["dep"]);
+    assert!(result.is_ok(), "{result:?}");
 }
 
 // A tag we cannot order still means "released". Returning None here makes
-// verify-siblings bail with "has never been released", which would block the
+// the sibling check bail with "has never been released", which would block the
 // release of a package whose only crime is an old tag spelling.
 #[test]
 fn latest_tagged_version_falls_back_to_an_unorderable_tag() {

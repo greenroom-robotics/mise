@@ -1,4 +1,8 @@
-use clap::Args;
+//! The guard a multi-package release runs before its release commit: no
+//! package releasing in the run may depend via `path =` on a sibling that is
+//! not releasing with it and has changed what its recipe builds since its
+//! latest `<pkg>@<ver>` tag.
+
 use color_eyre::eyre::{ContextCompat, Result, WrapErr};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -8,78 +12,93 @@ use tempfile::TempDir;
 
 use super::recipes_upsert::{self, RecipeRoute};
 use super::siblings::{self, SiblingGraph};
-use crate::consts::{DEFAULT_BRANCH, PIXI_TOML, RECIPES_REPO};
-use crate::manifest::{self, Package};
+use crate::consts::{DEFAULT_BRANCH, PIXI_TOML};
+use crate::manifest;
 use crate::types::{PackageName, Version};
 use crate::{gh, git};
 
-/// semantic-release prepare-step guard: no sibling referenced via a `path =`
-/// dep may have changed what its recipe builds since its latest
-/// `<pkg>@<ver>` tag.
-///
-/// Runs before bump-pixi; releases in the same run are already tagged by
-/// the time a dependent's prepare fires (topo order), so this single check
-/// covers all safe cases. Not for direct use.
-#[derive(Args, Debug)]
-pub struct VerifySiblings {
-    /// pixi.toml of the package about to be released.
-    #[arg(long)]
-    pub pixi_toml: PathBuf,
-    /// Directory containing per-package pixi workspaces.
-    #[arg(long, default_value = "packages")]
-    pub package_dir: PathBuf,
-    /// owner/repo of the recipes repository.
-    #[arg(long, default_value = RECIPES_REPO)]
-    pub recipes_repo: String,
+/// Fails when a package in `releasing`, among the packages under
+/// `package_dir`, has a `path =` sibling outside `releasing` whose recipe
+/// build changed since its latest tag. Calls `clone_recipes` only when some
+/// such sibling changed at all.
+pub fn verify_unreleased_siblings(
+    package_dir: &Path,
+    releasing: &BTreeSet<PackageName>,
+    clone_recipes: impl FnOnce() -> Result<TempDir>,
+) -> Result<()> {
+    let drifted = drifted_path_deps(package_dir, releasing)?;
+    if drifted.is_empty() {
+        return Ok(());
+    }
+    let recipes = clone_recipes()?;
+    drifted
+        .into_iter()
+        .try_for_each(|deps| deps.verify(recipes.path()))
 }
 
-impl VerifySiblings {
-    pub fn run(&self) -> Result<()> {
-        self.verify_against(|| clone_recipes_repo(&self.recipes_repo))
+fn drifted_path_deps(
+    package_dir: &Path,
+    releasing: &BTreeSet<PackageName>,
+) -> Result<Vec<DriftedPathDeps>> {
+    let graph = siblings::analyze(&manifest::discover(package_dir, None)?);
+    let unreleased = unreleased_path_deps(&graph, releasing);
+    if unreleased.is_empty() {
+        return Ok(Vec::new());
     }
-
-    /// Checks every sibling that changed since its tag, calling
-    /// `clone_recipes` only when at least one did.
-    fn verify_against(&self, clone_recipes: impl FnOnce() -> Result<TempDir>) -> Result<()> {
-        let Some(drifted) = self.drifted_path_deps()? else {
-            return Ok(());
-        };
-        let recipes = clone_recipes()?;
-        drifted.verify(recipes.path())
-    }
-
-    /// `None` when the consumer has no `path =` sibling that changed since
-    /// its tag.
-    fn drifted_path_deps(&self) -> Result<Option<DriftedPathDeps>> {
-        let graph = siblings::analyze(&manifest::discover(&self.package_dir, None)?);
-        let consumer = Package::read(&self.pixi_toml)?.identity().name;
-        let Some(names) = graph.path_deps.get(&consumer) else {
-            return Ok(None);
-        };
-        let tags = git::tags(&self.package_dir)?;
-        let siblings = names
-            .iter()
-            .map(|name| ReleasedSibling::resolve(&graph, &tags, name, &consumer)?.drifted())
-            .filter_map(Result::transpose)
-            .collect::<Result<Vec<_>>>()?;
-        Ok((!siblings.is_empty()).then_some(DriftedPathDeps { consumer, siblings }))
-    }
+    let tags = git::tags(package_dir)?;
+    unreleased
+        .into_iter()
+        .map(|(consumer, siblings)| DriftedPathDeps::find(&graph, &tags, consumer, siblings))
+        .filter_map(Result::transpose)
+        .collect()
 }
 
-fn clone_recipes_repo(repo: &str) -> Result<TempDir> {
+/// Each package in `releasing` that has `path =` siblings outside
+/// `releasing`, with those siblings.
+fn unreleased_path_deps<'a>(
+    graph: &'a SiblingGraph,
+    releasing: &'a BTreeSet<PackageName>,
+) -> Vec<(&'a PackageName, Vec<&'a PackageName>)> {
+    releasing
+        .iter()
+        .filter_map(|consumer| Some((consumer, graph.path_deps.get(consumer)?)))
+        .map(|(consumer, deps)| (consumer, deps.difference(releasing).collect::<Vec<_>>()))
+        .filter(|(_, siblings)| !siblings.is_empty())
+        .collect()
+}
+
+pub fn clone_recipes_repo(repo: &str) -> Result<TempDir> {
     let dir = TempDir::new()?;
     git::shallow_clone(&gh::clone_url(repo), DEFAULT_BRANCH, dir.path())?;
     Ok(dir)
 }
 
-/// The package about to be released and those of its `path =` siblings that
-/// changed since their tags.
+/// A package releasing in the run and those of its `path =` siblings that
+/// are not releasing with it and changed since their tags.
 struct DriftedPathDeps {
     consumer: PackageName,
     siblings: Vec<DriftedSibling>,
 }
 
 impl DriftedPathDeps {
+    /// `None` when none of `consumer`'s `siblings` changed since its tag.
+    fn find(
+        graph: &SiblingGraph,
+        tags: &[String],
+        consumer: &PackageName,
+        siblings: Vec<&PackageName>,
+    ) -> Result<Option<Self>> {
+        let siblings = siblings
+            .into_iter()
+            .map(|name| ReleasedSibling::resolve(graph, tags, name, consumer)?.drifted())
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>>>()?;
+        Ok((!siblings.is_empty()).then(|| Self {
+            consumer: consumer.clone(),
+            siblings,
+        }))
+    }
+
     fn verify(self, recipes_root: &Path) -> Result<()> {
         for DriftedSibling { sibling, changed } in self.siblings {
             let route = recipes_upsert::classify(recipes_root, &sibling.name)?;

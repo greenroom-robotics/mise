@@ -65,14 +65,18 @@ pub struct E2e {
     gitconfig: PathBuf,
 }
 
-const SHIM_SCRIPT: &str = r#"#!/bin/sh
+/// Appends a shim's argv to the log as one line.
+const LOG_ARGV: &str = r#"#!/bin/sh
 prog=$(basename "$0")
 line="$prog"
 for a in "$@"; do
   line="$line$(printf '\037%s' "$a" | tr '\n' '\036')"
 done
 printf '%s\n' "$line" >> "${MISE_E2E_SHIM_LOG:?}"
-dir="${MISE_E2E_SHIM_RESPONSES:?}"
+"#;
+
+/// Replays the response registered for a shim's argv.
+const REPLAY_RESPONSE: &str = r#"dir="${MISE_E2E_SHIM_RESPONSES:?}"
 san() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
 for key in "$prog-$(san "${1:-}")-$(san "${2:-}")" "$prog-$(san "${1:-}")" "$prog"; do
   if [ -f "$dir/$key.stdout" ] || [ -f "$dir/$key.exit" ] || [ -f "$dir/$key.stderr" ]; then
@@ -141,10 +145,20 @@ impl E2e {
     }
 
     fn write_shim(&self, prog: &str) {
+        self.write_shim_running(prog, REPLAY_RESPONSE);
+    }
+
+    fn write_shim_running(&self, prog: &str, script: &str) {
         use std::os::unix::fs::PermissionsExt;
         let path = self.bin.join(prog);
-        fs::write(&path, SHIM_SCRIPT).unwrap();
+        fs::write(&path, format!("{LOG_ARGV}{script}")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Makes `prog`'s shim log its argv as every shim does, then run `script`
+    /// in place of replaying a registered response.
+    pub fn script(&self, prog: Shim, script: &str) {
+        self.write_shim_running(prog.name(), script);
     }
 
     /// Rust mirror of the shim's `san()`: everything outside `[A-Za-z0-9._-]`
