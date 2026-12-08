@@ -1,4 +1,4 @@
-# Run `pre-commit install` once per clone to activate these hooks.
+# Run `prek install` (or `pre-commit install`) once per clone to activate these hooks.
 # Runs cargo fmt from the pixi dev environment, the same toolchain CI uses.
 repos:
   - repo: local
