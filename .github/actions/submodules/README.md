@@ -9,7 +9,7 @@ Inits the calling repo's git submodules, recursively and at depth 1, with a GitH
 ```yaml
 jobs:
   test:
-    runs-on: 2vcpu-ubuntu-2404
+    runs-on: 2vcpu-ubuntu-2604
     steps:
       - uses: actions/checkout@v6
       - uses: greenroom-robotics/mise/.github/actions/submodules@v9
