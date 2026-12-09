@@ -1,3 +1,10 @@
+## [9.7.2](https://github.com/greenroom-robotics/mise/compare/mise@9.7.1...mise@9.7.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* [sc-26104] move to Node 24 actions and Ubuntu 26.04 runners ([#123](https://github.com/greenroom-robotics/mise/issues/123)) ([c4fb308](https://github.com/greenroom-robotics/mise/commit/c4fb308c481ef3ebb4c79dbac77169351c844b4a))
+
 ## [9.7.1](https://github.com/greenroom-robotics/mise/compare/mise@9.7.0...mise@9.7.1) (2026-12-07)
 
 
