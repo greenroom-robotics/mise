@@ -30,7 +30,7 @@ on:
         description: runs-on label/expression for the job.
         required: false
         type: string
-        default: ubuntu-latest
+        default: ubuntu-26.04
       recipes-repo:
         description: owner/repo of the conda recipes repository to open the PR against.
         required: false
@@ -72,7 +72,7 @@ jobs:
     steps:
       # No persisted credentials: the push must go out as the App, through the
       # token setup writes into git's URL rewrite.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0

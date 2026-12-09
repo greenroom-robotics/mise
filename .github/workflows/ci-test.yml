@@ -156,7 +156,7 @@ jobs:
     outputs:
       batches: ${{ steps.assemble.outputs.batches }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # paths-filter diffs against the base ref
 
@@ -272,7 +272,7 @@ jobs:
       matrix:
         batch: ${{ fromJSON(needs.discover.outputs.batches) }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@v7
 
       - uses: greenroom-robotics/mise/.github/actions/submodules@v9
         if: inputs.submodules
