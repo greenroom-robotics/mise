@@ -29,10 +29,6 @@ inputs:
     description: Directory containing per-package pixi workspaces, or `.` for a single-package repo whose `pixi.toml` lives at the root.
     required: false
     default: packages
-  ros-distro:
-    description: ROS distro identifier for the conda recipe.
-    required: false
-    default: kilted
   recipes-repo:
     description: owner/repo of the conda recipes repository to open the PR against.
     required: false
@@ -72,7 +68,6 @@ runs:
         DISPATCH_SHA: ${{ inputs.dispatch-sha }}
         ONLY_PACKAGE: ${{ inputs.package }}
         PACKAGE_DIR: ${{ inputs.package-dir }}
-        ROS_DISTRO: ${{ inputs.ros-distro }}
         RECIPES_REPO: ${{ inputs.recipes-repo }}
         LFS_PACKAGES: ${{ inputs.lfs-packages }}
       run: |
@@ -113,7 +108,6 @@ runs:
             --recipes-repo="$RECIPES_REPO" \
             --package="$pkg_arg" \
             --package-dir="$PACKAGE_DIR" \
-            --ros-distro="$ROS_DISTRO" \
             --sha="$sha" \
             "${lfs_args[@]+"${lfs_args[@]}"}" \
             ${EXTRA_RECIPES_PR_ARGS:-}

@@ -37,7 +37,7 @@ pub struct PublishAtVersion {
     #[arg(long, num_args = 1.., required = true)]
     pub package: Vec<PackageGlob>,
     /// Stop after the push, leaving the recipes repo untouched.
-    #[arg(long, conflicts_with_all = ["recipes_repo", "ros_distro", "lfs_packages"])]
+    #[arg(long, conflicts_with_all = ["recipes_repo", "lfs_packages"])]
     pub no_recipes_pr: bool,
     #[command(flatten)]
     pub recipes: RecipesArgs,

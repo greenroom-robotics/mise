@@ -41,9 +41,6 @@ pub struct RecipesArgs {
     /// owner/repo of the recipes repository.
     #[arg(long, default_value = RECIPES_REPO)]
     pub recipes_repo: String,
-    /// Ignored legacy flag; passing it logs a warning.
-    #[arg(long, hide = true)]
-    pub ros_distro: Option<String>,
     /// Repeatable. Packages whose pixi-native entry gets `lfs: true`, so
     /// `recipes-ctl build-recipes pixi` pulls their LFS objects before building.
     /// Authoritative: a package released without being listed has any existing
@@ -135,10 +132,6 @@ pub fn publish(
     release: &RecipesRelease,
 ) -> color_eyre::eyre::Result<()> {
     use crate::commands::ci::recipes_upsert;
-
-    if args.ros_distro.is_some() {
-        tracing::warn!("--ros-distro is accepted but ignored; remove it from the caller");
-    }
 
     let src_url = GithubRepoUrl::parse_remote(&git::remote_url(cwd, ORIGIN)?)?;
     let src_short = src_url.repo();
