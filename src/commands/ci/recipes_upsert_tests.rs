@@ -650,7 +650,7 @@ fn release_patches_vendored_recipe_when_present() {
     let root = td.path();
     write(
         root,
-        "vendor_recipes/is-core/recipe.yaml",
+        "shared/vendor_recipes/is-core/recipe.yaml",
         "package:\n  name: is-core\n  version: 1.0.0\n\nsource:\n  git: https://github.com/example/is-core.git\n  rev: 0000000000000000000000000000000000000000\n\nbuild:\n  number: 2\n",
     );
     let (path, old_ref) = route_and_apply(
@@ -664,7 +664,7 @@ fn release_patches_vendored_recipe_when_present() {
     .unwrap();
     assert_eq!(
         path,
-        std::path::Path::new("vendor_recipes/is-core/recipe.yaml")
+        std::path::Path::new("shared/vendor_recipes/is-core/recipe.yaml")
     );
     assert_eq!(
         old_ref,
@@ -672,7 +672,8 @@ fn release_patches_vendored_recipe_when_present() {
             "0000000000000000000000000000000000000000".into()
         ))
     );
-    let out = std::fs::read_to_string(root.join("vendor_recipes/is-core/recipe.yaml")).unwrap();
+    let out =
+        std::fs::read_to_string(root.join("shared/vendor_recipes/is-core/recipe.yaml")).unwrap();
     assert!(
         out.contains("version: 1.1.0")
             && out.contains("rev: 1111111111111111111111111111111111111111")
@@ -686,7 +687,7 @@ fn release_updates_existing_pixi_native_entry() {
     let root = td.path();
     write(
         root,
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
         "rebuild_epoch: 0\n\npackages:\n  - name: mise\n    url: https://github.com/greenroom-robotics/mise\n    rev: 0000000000000000000000000000000000000000\n",
     );
     let (path, old_ref) = route_and_apply(
@@ -698,16 +699,23 @@ fn release_updates_existing_pixi_native_entry() {
         None,
     )
     .unwrap();
-    assert_eq!(path, std::path::Path::new("pixi_native_packages.yaml"));
+    assert_eq!(
+        path,
+        std::path::Path::new("shared/pixi_native_packages.yaml")
+    );
     assert_eq!(
         old_ref,
         Some(OldRef::Rev(
             "0000000000000000000000000000000000000000".into()
         ))
     );
-    let out = std::fs::read_to_string(root.join("pixi_native_packages.yaml")).unwrap();
+    let out = std::fs::read_to_string(root.join("shared/pixi_native_packages.yaml")).unwrap();
     assert!(out.contains("rev: 2222222222222222222222222222222222222222"));
-    assert!(!root.join("rosdistro_additional_recipes.yaml").exists());
+    assert!(
+        !root
+            .join("shared/rosdistro_additional_recipes.yaml")
+            .exists()
+    );
 }
 
 #[test]
@@ -716,12 +724,12 @@ fn release_updates_existing_rosdistro_entry() {
     let root = td.path();
     write(
         root,
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
         "rebuild_epoch: 0\n\npackages:\n",
     );
     write(
         root,
-        "rosdistro_additional_recipes.yaml",
+        "shared/rosdistro_additional_recipes.yaml",
         "foo_pkg:\n  url: https://github.com/example/foo_pkg.git\n  tag: 0.1.0\n  version: 0.1.0\n",
     );
     let (path, old_ref) = route_and_apply(
@@ -735,10 +743,11 @@ fn release_updates_existing_rosdistro_entry() {
     .unwrap();
     assert_eq!(
         path,
-        std::path::Path::new("rosdistro_additional_recipes.yaml")
+        std::path::Path::new("shared/rosdistro_additional_recipes.yaml")
     );
     assert_eq!(old_ref, Some(OldRef::Tag("0.1.0".into())));
-    let out = std::fs::read_to_string(root.join("rosdistro_additional_recipes.yaml")).unwrap();
+    let out =
+        std::fs::read_to_string(root.join("shared/rosdistro_additional_recipes.yaml")).unwrap();
     assert!(out.contains("tag: foo_pkg@0.2.0") && out.contains("version: 0.2.0"));
     assert!(out.contains("additional_folder: packages/foo_pkg"));
 }
@@ -749,7 +758,7 @@ fn release_defaults_brand_new_package_to_pixi_native() {
     let root = td.path();
     write(
         root,
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
         "rebuild_epoch: 0\n\npackages:\n  - name: existing\n    url: https://example.invalid/existing\n    rev: 0000000000000000000000000000000000000000\n",
     );
     let (path, old_ref) = route_and_apply(
@@ -761,9 +770,12 @@ fn release_defaults_brand_new_package_to_pixi_native() {
         Some("packages/newpkg"),
     )
     .unwrap();
-    assert_eq!(path, std::path::Path::new("pixi_native_packages.yaml"));
+    assert_eq!(
+        path,
+        std::path::Path::new("shared/pixi_native_packages.yaml")
+    );
     assert_eq!(old_ref, None);
-    let out = std::fs::read_to_string(root.join("pixi_native_packages.yaml")).unwrap();
+    let out = std::fs::read_to_string(root.join("shared/pixi_native_packages.yaml")).unwrap();
     assert!(out.contains("- name: newpkg"));
     assert!(out.contains("rev: 4444444444444444444444444444444444444444"));
     assert!(out.contains("subdir: packages/newpkg"));
@@ -782,7 +794,7 @@ fn release_errors_when_pixi_native_absent() {
         None,
     )
     .unwrap_err();
-    assert!(err.to_string().contains("pixi_native_packages.yaml"));
+    assert!(err.to_string().contains("shared/pixi_native_packages.yaml"));
 }
 
 #[test]
@@ -791,7 +803,7 @@ fn release_updates_rosdistro_entry_without_a_pixi_native_listing() {
     let root = td.path();
     write(
         root,
-        "rosdistro_additional_recipes.yaml",
+        "shared/rosdistro_additional_recipes.yaml",
         "foo_pkg:\n  url: https://github.com/example/foo_pkg.git\n  tag: 0.1.0\n  version: 0.1.0\n",
     );
     let (path, old_ref) = route_and_apply(
@@ -805,7 +817,7 @@ fn release_updates_rosdistro_entry_without_a_pixi_native_listing() {
     .unwrap();
     assert_eq!(
         path,
-        std::path::Path::new("rosdistro_additional_recipes.yaml")
+        std::path::Path::new("shared/rosdistro_additional_recipes.yaml")
     );
     assert_eq!(old_ref, Some(OldRef::Tag("0.1.0".into())));
 }
@@ -816,7 +828,7 @@ fn release_resolves_hyphenated_vendored_dir() {
     let root = td.path();
     write(
         root,
-        "vendor_recipes/deepstream-extensions/recipe.yaml",
+        "shared/vendor_recipes/deepstream-extensions/recipe.yaml",
         "package:\n  name: deepstream-extensions\n  version: 1.0.1\n\nsource:\n  git: https://github.com/example/pp.git\n  rev: 0000000000000000000000000000000000000000\n\nbuild:\n  number: 0\n",
     );
     // Called with the underscore ROS/tag name; must resolve the hyphen dir.
@@ -831,11 +843,12 @@ fn release_resolves_hyphenated_vendored_dir() {
     .unwrap();
     assert_eq!(
         path,
-        std::path::Path::new("vendor_recipes/deepstream-extensions/recipe.yaml")
+        std::path::Path::new("shared/vendor_recipes/deepstream-extensions/recipe.yaml")
     );
-    let out =
-        std::fs::read_to_string(root.join("vendor_recipes/deepstream-extensions/recipe.yaml"))
-            .unwrap();
+    let out = std::fs::read_to_string(
+        root.join("shared/vendor_recipes/deepstream-extensions/recipe.yaml"),
+    )
+    .unwrap();
     assert!(out.contains("version: 1.1.0"));
     assert!(out.contains("rev: 1111111111111111111111111111111111111111"));
     assert!(out.contains("number: 0"));
@@ -849,12 +862,12 @@ fn route_picks_pixi_native_over_rosdistro_when_both_list_the_package() {
     let root = td.path();
     write(
         root,
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
         "packages:\n  - name: both\n    url: https://github.com/example/both\n    rev: 0000000000000000000000000000000000000000\n",
     );
     write(
         root,
-        "rosdistro_additional_recipes.yaml",
+        "shared/rosdistro_additional_recipes.yaml",
         "both:\n  url: https://github.com/example/both.git\n  tag: 0.1.0\n  version: 0.1.0\n",
     );
     let target = route(
@@ -872,10 +885,10 @@ fn route_picks_pixi_native_over_rosdistro_when_both_list_the_package() {
     assert!(matches!(target, ReleaseTarget::PixiNative { .. }));
     assert_eq!(
         target.rel_path(),
-        std::path::Path::new("pixi_native_packages.yaml")
+        std::path::Path::new("shared/pixi_native_packages.yaml")
     );
     assert!(
-        std::fs::read_to_string(root.join("rosdistro_additional_recipes.yaml"))
+        std::fs::read_to_string(root.join("shared/rosdistro_additional_recipes.yaml"))
             .unwrap()
             .contains("tag: 0.1.0")
     );
@@ -889,7 +902,7 @@ fn route_carries_only_the_facts_its_arm_records() {
     let root = td.path();
     write(
         root,
-        "vendor_recipes/vend/recipe.yaml",
+        "shared/vendor_recipes/vend/recipe.yaml",
         "package:\n  name: vend\n  version: 1.0.0\n\nsource:\n  rev: 0000000000000000000000000000000000000000\n\nbuild:\n  number: 0\n",
     );
     let target = route(
@@ -907,7 +920,7 @@ fn route_carries_only_the_facts_its_arm_records() {
     assert_eq!(
         target,
         ReleaseTarget::Vendored {
-            recipe_rel: std::path::PathBuf::from("vendor_recipes/vend/recipe.yaml"),
+            recipe_rel: std::path::PathBuf::from("shared/vendor_recipes/vend/recipe.yaml"),
             version: ver("1.1.0"),
             sha: sha("1111111111111111111111111111111111111111"),
         }
@@ -926,21 +939,21 @@ fn classify_with(files: &[(&str, &str)]) -> color_eyre::eyre::Result<RecipeRoute
 #[test]
 fn classify_follows_routing_precedence() {
     let pixi_native_listed = (
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
         "packages:\n  - name: pkg_a\n    url: https://github.com/example/pkg_a\n    rev: 0000000000000000000000000000000000000000\n",
     );
-    let pixi_native_empty = ("pixi_native_packages.yaml", "packages:\n");
+    let pixi_native_empty = ("shared/pixi_native_packages.yaml", "packages:\n");
     let rosdistro_listed = (
-        "rosdistro_additional_recipes.yaml",
+        "shared/rosdistro_additional_recipes.yaml",
         "pkg_a:\n  url: https://github.com/example/pkg_a.git\n  tag: 0.1.0\n  version: 0.1.0\n",
     );
     let vendored = (
-        "vendor_recipes/pkg-a/recipe.yaml",
+        "shared/vendor_recipes/pkg-a/recipe.yaml",
         "package:\n  name: pkg-a\n",
     );
 
     let vendored_route = RecipeRoute::Vendored {
-        recipe_rel: std::path::PathBuf::from("vendor_recipes/pkg-a/recipe.yaml"),
+        recipe_rel: std::path::PathBuf::from("shared/vendor_recipes/pkg-a/recipe.yaml"),
     };
 
     assert_eq!(
@@ -969,11 +982,34 @@ fn classify_follows_routing_precedence() {
 #[test]
 fn classify_errors_when_an_unlisted_package_has_no_pixi_native_listing() {
     let rosdistro_other = (
-        "rosdistro_additional_recipes.yaml",
+        "shared/rosdistro_additional_recipes.yaml",
         "other:\n  url: https://github.com/example/other.git\n  tag: 0.1.0\n  version: 0.1.0\n",
     );
     for files in [&[][..], &[rosdistro_other][..]] {
         let err = classify_with(files).unwrap_err().to_string();
         assert!(err.contains("pixi_native_packages.yaml not found"), "{err}");
     }
+}
+
+#[test]
+fn classify_reports_a_root_level_layout_as_not_found() {
+    let old_layout = [
+        (
+            "pixi_native_packages.yaml",
+            "packages:\n  - name: pkg_a\n    url: https://github.com/example/pkg_a\n    rev: 0000000000000000000000000000000000000000\n",
+        ),
+        (
+            "rosdistro_additional_recipes.yaml",
+            "pkg_a:\n  url: https://github.com/example/pkg_a.git\n  tag: 0.1.0\n  version: 0.1.0\n",
+        ),
+        (
+            "vendor_recipes/pkg-a/recipe.yaml",
+            "package:\n  name: pkg-a\n",
+        ),
+    ];
+    let err = classify_with(&old_layout).unwrap_err().to_string();
+    assert!(
+        err.contains("shared/pixi_native_packages.yaml not found"),
+        "{err}"
+    );
 }

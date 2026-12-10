@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use super::recipes_layout::RecipesLayout;
 use crate::consts::{ORIGIN, PIXI_TOML, RECIPES_REPO};
 use crate::gh::{self, PrRef};
 use crate::git;
@@ -179,7 +180,8 @@ pub fn publish(
             }
             RecipeAction::Error => color_eyre::eyre::bail!(
                 "package {name} has no monorepo pixi.toml and no vendored recipe \
-                 (vendor_recipes/{name}/recipe.yaml or its hyphenated form) in {}",
+                 ({} or its hyphenated form) in {}",
+                RecipesLayout::vendored_recipe(name.as_str()).display(),
                 args.recipes_repo
             ),
             RecipeAction::Apply => {}

@@ -1,10 +1,11 @@
 use color_eyre::eyre::{Result, WrapErr};
 use std::path::{Path, PathBuf};
 
+use super::recipes_layout::RecipesLayout;
 use super::yaml_block::{self, ItemBounds, indent_of, item_bounds};
 use crate::types::{GithubRepoUrl, PackageName, ReleaseTag, Sha40, Version};
 
-/// An entry in `rosdistro_additional_recipes.yaml`.
+/// An entry in `shared/rosdistro_additional_recipes.yaml`.
 pub struct Entry<'a> {
     pub package: &'a PackageName,
     pub url: &'a GithubRepoUrl,
@@ -135,7 +136,7 @@ fn upsert_text(body: &str, entry: &Entry) -> String {
     out
 }
 
-/// Mutate a hand-authored `vendor_recipes/<pkg>/recipe.yaml`, returning the
+/// Mutate a hand-authored `shared/vendor_recipes/<pkg>/recipe.yaml`, returning the
 /// new content:
 /// - Replaces `package.version` and `source.rev`.
 /// - Resets `build.number` to 0 only when the version actually changed —
@@ -205,7 +206,7 @@ pub(crate) fn mutate_vendored_recipe(
     Ok(result)
 }
 
-/// Rewrite one `- name:` item of `pixi_native_packages.yaml`, appending it if
+/// Rewrite one `- name:` item of `shared/pixi_native_packages.yaml`, appending it if
 /// absent, and return the new text.
 ///
 /// File shape: top-level `packages:` followed by `- name: <name>` items at
@@ -327,7 +328,7 @@ fn appended_pixi_item(lines: &[&str], name: &PackageName, fields: &PixiFields) -
     out
 }
 
-/// True if `rosdistro_additional_recipes.yaml` text has a top-level
+/// True if `shared/rosdistro_additional_recipes.yaml` text has a top-level
 /// `<package>:` key — i.e. exactly the block `upsert_text` would replace.
 fn rosdistro_has_entry(text: &str, package: &PackageName) -> bool {
     yaml_block::section_bounds(text, package.as_str()).is_some()
@@ -367,7 +368,7 @@ pub(crate) fn vendored_recipe_path(recipes_root: &Path, package: &PackageName) -
         candidates.push(hyphenated);
     }
     candidates.into_iter().find_map(|name| {
-        let rel = Path::new("vendor_recipes").join(&name).join("recipe.yaml");
+        let rel = RecipesLayout::vendored_recipe(&name);
         recipes_root.join(&rel).exists().then_some(rel)
     })
 }
@@ -377,7 +378,7 @@ pub(crate) fn vendored_recipe_path(recipes_root: &Path, package: &PackageName) -
 /// own `source.git`, rosdistro pins a mutable tag, pixi-native pins a sha.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReleaseTarget {
-    /// A hand-authored `vendor_recipes/<dir>/recipe.yaml`, patched in place.
+    /// A hand-authored `shared/vendor_recipes/<dir>/recipe.yaml`, patched in place.
     /// `recipe_rel` is resolved during routing (the dir may be the hyphenated
     /// spelling of the package name), so it is carried rather than re-derived.
     Vendored {
@@ -385,7 +386,7 @@ pub(crate) enum ReleaseTarget {
         version: Version,
         sha: Sha40,
     },
-    /// An entry in `rosdistro_additional_recipes.yaml`, which pins a tag.
+    /// An entry in `shared/rosdistro_additional_recipes.yaml`, which pins a tag.
     Rosdistro {
         package: PackageName,
         url: GithubRepoUrl,
@@ -393,7 +394,7 @@ pub(crate) enum ReleaseTarget {
         version: Version,
         subdir: Option<String>,
     },
-    /// An entry in `pixi_native_packages.yaml`, which pins a rev.
+    /// An entry in `shared/pixi_native_packages.yaml`, which pins a rev.
     PixiNative {
         package: PackageName,
         url: GithubRepoUrl,
@@ -408,14 +409,14 @@ impl ReleaseTarget {
     pub fn rel_path(&self) -> PathBuf {
         match self {
             Self::Vendored { recipe_rel, .. } => recipe_rel.clone(),
-            Self::Rosdistro { .. } => PathBuf::from(crate::consts::ROSDISTRO_RECIPES_YAML),
-            Self::PixiNative { .. } => PathBuf::from(crate::consts::PIXI_NATIVE_PACKAGES_YAML),
+            Self::Rosdistro { .. } => RecipesLayout::rosdistro_additional_recipes(),
+            Self::PixiNative { .. } => RecipesLayout::pixi_native_packages(),
         }
     }
 }
 
 /// Where the package sits in its repo, and the `lfs` fact only a
-/// `pixi_native_packages.yaml` entry records.
+/// `shared/pixi_native_packages.yaml` entry records.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PixiEntryOpts<'a> {
     pub subdir: Option<&'a str>,
@@ -428,9 +429,9 @@ pub(crate) enum RecipeRoute {
     /// A hand-authored recipe at `recipe_rel`, which may be the hyphenated
     /// spelling of the package name.
     Vendored { recipe_rel: PathBuf },
-    /// An entry in `rosdistro_additional_recipes.yaml`.
+    /// An entry in `shared/rosdistro_additional_recipes.yaml`.
     Rosdistro,
-    /// An entry in `pixi_native_packages.yaml`, existing or yet to be added.
+    /// An entry in `shared/pixi_native_packages.yaml`, existing or yet to be added.
     PixiNative(PixiNativeListingExists),
 }
 
@@ -444,11 +445,11 @@ impl std::fmt::Display for RecipeRoute {
     }
 }
 
-/// Witness that the recipes repo has a `pixi_native_packages.yaml`.
+/// Witness that the recipes repo has a `shared/pixi_native_packages.yaml`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PixiNativeListingExists(());
 
-/// What `pixi_native_packages.yaml` says about a package.
+/// What `shared/pixi_native_packages.yaml` says about a package.
 enum PixiNativeListing {
     FileMissing,
     Listed,
@@ -458,11 +459,11 @@ enum PixiNativeListing {
 /// Decide which recipe builds `package`, reading the cloned recipes repo.
 ///
 /// First match wins:
-///  1. `vendor_recipes/<package>/recipe.yaml` exists -> vendored.
-///  2. package already has an entry in `pixi_native_packages.yaml` -> pixi-native.
-///  3. package already has an entry in `rosdistro_additional_recipes.yaml` -> rosdistro.
+///  1. `shared/vendor_recipes/<package>/recipe.yaml` exists -> vendored.
+///  2. package already has an entry in `shared/pixi_native_packages.yaml` -> pixi-native.
+///  3. package already has an entry in `shared/rosdistro_additional_recipes.yaml` -> rosdistro.
 ///  4. otherwise (brand-new) -> pixi-native, an error when
-///     `pixi_native_packages.yaml` does not exist to add the entry to.
+///     `shared/pixi_native_packages.yaml` does not exist to add the entry to.
 pub(crate) fn classify(
     recipes_root: &Path,
     package: &PackageName,
@@ -480,7 +481,7 @@ pub(crate) fn classify(
         (PixiNativeListing::FileMissing, false) => color_eyre::eyre::bail!(
             "{} not found in recipes repo; cannot add pixi-native entry for {package}",
             recipes_root
-                .join(crate::consts::PIXI_NATIVE_PACKAGES_YAML)
+                .join(RecipesLayout::pixi_native_packages())
                 .display()
         ),
     }
@@ -490,7 +491,7 @@ fn pixi_native_listing(
     recipes_root: &Path,
     package: &PackageName,
 ) -> color_eyre::eyre::Result<PixiNativeListing> {
-    let path = recipes_root.join(crate::consts::PIXI_NATIVE_PACKAGES_YAML);
+    let path = recipes_root.join(RecipesLayout::pixi_native_packages());
     let Some(text) = read_if_exists(&path)? else {
         return Ok(PixiNativeListing::FileMissing);
     };
@@ -507,7 +508,7 @@ fn listed_in_rosdistro(
     recipes_root: &Path,
     package: &PackageName,
 ) -> color_eyre::eyre::Result<bool> {
-    let path = recipes_root.join(crate::consts::ROSDISTRO_RECIPES_YAML);
+    let path = recipes_root.join(RecipesLayout::rosdistro_additional_recipes());
     Ok(read_if_exists(&path)?
         .as_deref()
         .is_some_and(|text| rosdistro_has_entry(text, package)))
@@ -623,7 +624,7 @@ pub(crate) fn apply(
     }
 }
 
-/// The pin a `pixi_native_packages.yaml` entry currently carries: `rev:` as an
+/// The pin a `shared/pixi_native_packages.yaml` entry currently carries: `rev:` as an
 /// immutable [`OldRef::Rev`], `ref:` as a mutable [`OldRef::Tag`]. `None` if the
 /// entry or field is absent.
 fn pixi_entry_rev(text: &str, name: &PackageName) -> Option<OldRef> {
