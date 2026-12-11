@@ -1,3 +1,10 @@
+## [9.8.1](https://github.com/greenroom-robotics/mise/compare/mise@9.8.0...mise@9.8.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* trigger release ([c265b73](https://github.com/greenroom-robotics/mise/commit/c265b73a32fdbb025e8f937744a0a59ff7920c75))
+
 ## [9.8.0](https://github.com/greenroom-robotics/mise/compare/mise@9.7.2...mise@9.8.0) (2026-12-11)
 
 
