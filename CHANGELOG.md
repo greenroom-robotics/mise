@@ -1,3 +1,10 @@
+## [9.8.0](https://github.com/greenroom-robotics/mise/compare/mise@9.7.2...mise@9.8.0) (2026-12-11)
+
+
+### Features
+
+* **recipes-pr:** [sc-28482] write recipes files under shared/ ([#141](https://github.com/greenroom-robotics/mise/issues/141)) ([46ce7eb](https://github.com/greenroom-robotics/mise/commit/46ce7eb25d6c2075109ffb3543e107a7e0b93c11))
+
 ## [9.7.2](https://github.com/greenroom-robotics/mise/compare/mise@9.7.1...mise@9.7.2) (2026-12-09)
 
 
