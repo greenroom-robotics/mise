@@ -17,11 +17,3 @@ pub const ORIGIN: &str = "origin";
 
 /// Pixi workspace/package manifest filename.
 pub const PIXI_TOML: &str = "pixi.toml";
-
-/// Manifest of packages built straight from their own pixi manifests. Upserted
-/// into by `recipes_upsert`.
-pub const PIXI_NATIVE_PACKAGES_YAML: &str = "pixi_native_packages.yaml";
-
-/// Manifest of extra rosdistro-sourced recipes. Upserted into by
-/// `recipes_upsert`.
-pub const ROSDISTRO_RECIPES_YAML: &str = "rosdistro_additional_recipes.yaml";

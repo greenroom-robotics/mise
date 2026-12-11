@@ -34,7 +34,6 @@ jobs:
         with:
           dispatch-sha: ${{ github.sha }}
           package: ${{ inputs.package }}    # empty = all released this run
-          ros-distro: kilted
           gh-app-client-id: ${{ secrets.GH_APP_CLIENT_ID }}
           gh-app-private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}

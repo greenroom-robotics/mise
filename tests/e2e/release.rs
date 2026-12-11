@@ -466,7 +466,7 @@ fn a_drifted_path_sibling_outside_the_plan_stops_the_release_before_any_commit()
     make_recipes_repo(
         &e2e,
         &[(
-            "vendor_recipes/liba/recipe.yaml",
+            "shared/vendor_recipes/liba/recipe.yaml",
             "package:\n  name: liba\n",
         )],
     );

@@ -182,15 +182,15 @@ fn vendored_recipe_arm_patches_recipe_and_opens_pr() {
         &e2e,
         &[
             (
-                "vendor_recipes/demo-pkg/recipe.yaml",
+                "shared/vendor_recipes/demo-pkg/recipe.yaml",
                 "# hand-authored recipe — comments must survive\n\
                  package:\n  name: demo-pkg\n  version: 1.0.0\n\n\
                  source:\n  git: https://github.com/greenroom-robotics/demo_pkg.git\n\
                  \x20 rev: 5555555555555555555555555555555555555555\n\n\
                  build:\n  number: 3\n  script: ${{ '$RECIPE_DIR/build.sh' }}\n",
             ),
-            ("pixi_native_packages.yaml", PIXI_NATIVE_BASE),
-            ("rosdistro_additional_recipes.yaml", ROSDISTRO_BASE),
+            ("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE),
+            ("shared/rosdistro_additional_recipes.yaml", ROSDISTRO_BASE),
         ],
     );
     let src = make_source_repo(&e2e, "demo_pkg");
@@ -207,7 +207,7 @@ fn vendored_recipe_arm_patches_recipe_and_opens_pr() {
         &e2e,
         &remote,
         "release/demo_pkg",
-        "vendor_recipes/demo-pkg/recipe.yaml",
+        "shared/vendor_recipes/demo-pkg/recipe.yaml",
     );
     assert_golden(&recipe, "recipes_pr/vendored_recipe.yaml");
     assert_eq!(
@@ -215,7 +215,7 @@ fn vendored_recipe_arm_patches_recipe_and_opens_pr() {
             &e2e,
             &remote,
             "release/demo_pkg",
-            "pixi_native_packages.yaml"
+            "shared/pixi_native_packages.yaml"
         ),
         PIXI_NATIVE_BASE
     );
@@ -224,7 +224,7 @@ fn vendored_recipe_arm_patches_recipe_and_opens_pr() {
             &e2e,
             &remote,
             "release/demo_pkg",
-            "rosdistro_additional_recipes.yaml"
+            "shared/rosdistro_additional_recipes.yaml"
         ),
         ROSDISTRO_BASE
     );
@@ -259,8 +259,8 @@ fn rosdistro_arm_updates_existing_entry_in_place() {
     let remote = make_recipes_remote(
         &e2e,
         &[
-            ("rosdistro_additional_recipes.yaml", ROSDISTRO_BASE),
-            ("pixi_native_packages.yaml", PIXI_NATIVE_BASE),
+            ("shared/rosdistro_additional_recipes.yaml", ROSDISTRO_BASE),
+            ("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE),
         ],
     );
     let src = make_source_repo(&e2e, "ros_extra");
@@ -277,14 +277,14 @@ fn rosdistro_arm_updates_existing_entry_in_place() {
         &e2e,
         &remote,
         "release/ros_extra",
-        "rosdistro_additional_recipes.yaml",
+        "shared/rosdistro_additional_recipes.yaml",
     );
     assert_golden(&yaml, "recipes_pr/rosdistro.yaml");
     let pixi = remote_file(
         &e2e,
         &remote,
         "release/ros_extra",
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
     );
     assert_eq!(pixi, PIXI_NATIVE_BASE);
     assert_eq!(gh_subcommands(&e2e), FULL_CREATE_FLOW);
@@ -306,7 +306,7 @@ packages:
     url: https://github.com/greenroom-robotics/pixi_pkg
     ref: main
 ";
-    let remote = make_recipes_remote(&e2e, &[("pixi_native_packages.yaml", manifest)]);
+    let remote = make_recipes_remote(&e2e, &[("shared/pixi_native_packages.yaml", manifest)]);
     let src = make_source_repo(&e2e, "pixi_pkg");
 
     run_recipes_pr(
@@ -321,7 +321,7 @@ packages:
         &e2e,
         &remote,
         "release/pixi_pkg",
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
     );
     assert_golden(&yaml, "recipes_pr/pixi_existing.yaml");
     assert_eq!(gh_subcommands(&e2e), FULL_CREATE_FLOW);
@@ -330,7 +330,10 @@ packages:
 #[test]
 fn brand_new_monorepo_package_appends_pixi_entry_with_subdir() {
     let e2e = E2e::new();
-    let remote = make_recipes_remote(&e2e, &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)]);
+    let remote = make_recipes_remote(
+        &e2e,
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+    );
     // ssh origin: must be normalized to https in the recipes entry.
     let src = make_monorepo_source(
         &e2e,
@@ -347,7 +350,12 @@ fn brand_new_monorepo_package_appends_pixi_entry_with_subdir() {
     )
     .success();
 
-    let yaml = remote_file(&e2e, &remote, "release/mono", "pixi_native_packages.yaml");
+    let yaml = remote_file(
+        &e2e,
+        &remote,
+        "release/mono",
+        "shared/pixi_native_packages.yaml",
+    );
     assert_golden(&yaml, "recipes_pr/pixi_new_subdir.yaml");
 }
 
@@ -359,7 +367,10 @@ fn open_rolling_pr_is_appended_to_and_edited_not_created() {
         &["pr", "list"],
         r#"[{"body":"🐉 gremlin\n\n**Releasing:**\n- other_pkg v0.9.0\n\nAutomated by `mise ci recipes-pr`."}]"#,
     );
-    let remote = make_recipes_remote(&e2e, &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)]);
+    let remote = make_recipes_remote(
+        &e2e,
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+    );
 
     // Seed the rolling branch with the sibling's pending entry, as an earlier
     // release of the same source repo would have left it.
@@ -377,7 +388,7 @@ fn open_rolling_pr_is_appended_to_and_edited_not_created() {
     let pending = format!(
         "{PIXI_NATIVE_BASE}\n  - name: other_pkg\n    url: https://github.com/greenroom-robotics/mono.git\n    rev: 6666666666666666666666666666666666666666\n    subdir: packages/other_pkg\n"
     );
-    write_file(&seed2, "pixi_native_packages.yaml", &pending);
+    write_file(&seed2, "shared/pixi_native_packages.yaml", &pending);
     e2e.git_commit_all(&seed2, "release: mono/other_pkg v0.9.0");
     e2e.git(&seed2, &["push", "--quiet", "origin", "release/mono"]);
 
@@ -397,7 +408,12 @@ fn open_rolling_pr_is_appended_to_and_edited_not_created() {
     .success();
 
     // Appended on top of the pending branch content, not reset from main.
-    let yaml = remote_file(&e2e, &remote, "release/mono", "pixi_native_packages.yaml");
+    let yaml = remote_file(
+        &e2e,
+        &remote,
+        "release/mono",
+        "shared/pixi_native_packages.yaml",
+    );
     assert_golden(&yaml, "recipes_pr/pixi_append_branch.yaml");
 
     assert_eq!(
@@ -423,7 +439,7 @@ packages:
     url: https://github.com/greenroom-robotics/pixi_pkg
     ref: main
 ";
-    let remote = make_recipes_remote(&e2e, &[("pixi_native_packages.yaml", manifest)]);
+    let remote = make_recipes_remote(&e2e, &[("shared/pixi_native_packages.yaml", manifest)]);
     let src = make_source_repo(&e2e, "pixi_pkg");
 
     run_recipes_pr(
@@ -465,7 +481,10 @@ fn gh_pr_list_failure_is_treated_as_no_open_pr() {
     // reset from main and a fresh PR is created.
     let e2e = E2e::new();
     e2e.respond_exit(Shim::Gh, &["pr", "list"], 1);
-    let remote = make_recipes_remote(&e2e, &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)]);
+    let remote = make_recipes_remote(
+        &e2e,
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+    );
     let src = make_source_repo(&e2e, "existing_pkg");
 
     run_recipes_pr(
@@ -481,7 +500,7 @@ fn gh_pr_list_failure_is_treated_as_no_open_pr() {
         &e2e,
         &remote,
         "release/existing_pkg",
-        "pixi_native_packages.yaml",
+        "shared/pixi_native_packages.yaml",
     );
     assert!(yaml.contains(&format!("rev: {RELEASE_SHA}")), "{yaml}");
 }
@@ -491,7 +510,10 @@ fn tolerant_sweep_skips_package_with_no_manifest_and_no_recipe() {
     let e2e = E2e::new();
     // Workspace-only root manifest: --package resolves to VendoredByName, and
     // there is no vendor_recipes/ghost_pkg in the recipes repo.
-    let remote = make_recipes_remote(&e2e, &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)]);
+    let remote = make_recipes_remote(
+        &e2e,
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+    );
     let src = make_monorepo_source(&e2e, "https://github.com/greenroom-robotics/mono.git", &[]);
 
     run_recipes_pr(

@@ -52,55 +52,6 @@ fn ci_build_help_lists_known_flags() {
     assert!(stdout.contains("--target-platform"));
 }
 
-// `--ros-distro` is a hidden compatibility shim on recipes-pr: the published
-// composite action still passes it, but nothing reads it. Help must not
-// advertise it...
-#[test]
-fn ci_recipes_pr_help_hides_the_ros_distro_compat_flag() {
-    let out = mise()
-        .args(["ci", "recipes-pr", "--help"])
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("--recipes-repo"));
-    assert!(
-        !stdout.contains("--ros-distro"),
-        "hidden compat flag leaked into help: {stdout}"
-    );
-}
-
-// ...while still parsing, so an old action pinned against a new binary keeps
-// working. An empty --package-dir bails on "no packages found" before any git
-// remote, clone or `gh` call.
-#[test]
-fn ci_recipes_pr_still_accepts_the_ros_distro_compat_flag() {
-    let tmp = tempfile::tempdir().unwrap();
-    let out = mise()
-        .args([
-            "ci",
-            "recipes-pr",
-            "--version",
-            "1.2.3",
-            "--sha",
-            "4110a9a40736b555c7419119ef6c607951563745",
-            "--ros-distro",
-            "kilted",
-            "--package-dir",
-        ])
-        .arg(tmp.path())
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success());
-    // A clap rejection would say "unexpected argument"; reaching the
-    // no-packages bail proves the flag parsed and was ignored.
-    assert!(
-        stderr.contains("no packages found"),
-        "expected the discovery bail, got: {stderr}"
-    );
-}
-
 #[test]
 fn ci_test_against_empty_dir_errors_cleanly() {
     let tmp = tempfile::tempdir().unwrap();

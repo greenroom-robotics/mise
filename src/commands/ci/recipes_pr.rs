@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use super::recipes_layout::RecipesLayout;
 use crate::consts::{ORIGIN, PIXI_TOML, RECIPES_REPO};
 use crate::gh::{self, PrRef};
 use crate::git;
@@ -40,9 +41,6 @@ pub struct RecipesArgs {
     /// owner/repo of the recipes repository.
     #[arg(long, default_value = RECIPES_REPO)]
     pub recipes_repo: String,
-    /// Ignored legacy flag; passing it logs a warning.
-    #[arg(long, hide = true)]
-    pub ros_distro: Option<String>,
     /// Repeatable. Packages whose pixi-native entry gets `lfs: true`, so
     /// `recipes-ctl build-recipes pixi` pulls their LFS objects before building.
     /// Authoritative: a package released without being listed has any existing
@@ -135,10 +133,6 @@ pub fn publish(
 ) -> color_eyre::eyre::Result<()> {
     use crate::commands::ci::recipes_upsert;
 
-    if args.ros_distro.is_some() {
-        tracing::warn!("--ros-distro is accepted but ignored; remove it from the caller");
-    }
-
     let src_url = GithubRepoUrl::parse_remote(&git::remote_url(cwd, ORIGIN)?)?;
     let src_short = src_url.repo();
     let label = format!("v{}", release.version);
@@ -179,7 +173,8 @@ pub fn publish(
             }
             RecipeAction::Error => color_eyre::eyre::bail!(
                 "package {name} has no monorepo pixi.toml and no vendored recipe \
-                 (vendor_recipes/{name}/recipe.yaml or its hyphenated form) in {}",
+                 ({} or its hyphenated form) in {}",
+                RecipesLayout::vendored_recipe(name.as_str()).display(),
                 args.recipes_repo
             ),
             RecipeAction::Apply => {}

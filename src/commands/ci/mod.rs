@@ -4,6 +4,7 @@ pub mod build;
 pub mod bump_pixi;
 mod local_deps;
 pub mod publish_at_version;
+mod recipes_layout;
 pub mod recipes_pr;
 pub mod recipes_upsert;
 pub mod release;

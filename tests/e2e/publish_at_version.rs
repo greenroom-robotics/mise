@@ -184,7 +184,7 @@ fn fast_forwards_the_branch_to_one_bump_commit_tagged_per_package() {
     let product = Product::new();
     let recipes = make_recipes_remote(
         &product.e2e,
-        &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
     );
 
     product.publish(&["libs/*"]).success();
@@ -210,7 +210,7 @@ fn fast_forwards_the_branch_to_one_bump_commit_tagged_per_package() {
             &product.e2e,
             &recipes,
             "release/product",
-            "pixi_native_packages.yaml"
+            "shared/pixi_native_packages.yaml"
         ),
         format!(
             "{PIXI_NATIVE_BASE}{}{}",
@@ -225,7 +225,7 @@ fn merges_the_bump_into_a_branch_that_moved_during_the_build() {
     let product = Product::new();
     make_recipes_remote(
         &product.e2e,
-        &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
     );
     let moved = product.push_to_main(&[("README.md", "changed meanwhile\n")]);
 
@@ -262,7 +262,7 @@ fn rerun_after_success_pushes_nothing() {
     let product = Product::new();
     make_recipes_remote(
         &product.e2e,
-        &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
     );
     product.publish(&["libs/alpha", "libs/beta"]).success();
     product.push_to_main(&[("README.md", "work after the release\n")]);
@@ -284,7 +284,7 @@ fn rerun_after_tags_landed_without_the_branch_reuses_the_bump_commit() {
     let product = Product::new();
     make_recipes_remote(
         &product.e2e,
-        &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
     );
     product.publish(&["libs/alpha", "libs/beta"]).success();
     let bump = product.remote_commit("refs/heads/main");
@@ -389,7 +389,7 @@ fn integrates_again_when_the_branch_moves_during_the_push() {
     let product = Product::new();
     make_recipes_remote(
         &product.e2e,
-        &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
     );
     let dev = fresh_clone(&product.e2e, "dev");
     write_file(&dev, "README.md", "landed mid-push\n");
@@ -422,7 +422,7 @@ fn no_recipes_pr_releases_without_touching_the_recipes_repo() {
     let product = Product::new();
     let recipes = make_recipes_remote(
         &product.e2e,
-        &[("pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
     );
     let recipes_before = product.e2e.git(&recipes, &["for-each-ref"]);
 

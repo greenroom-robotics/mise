@@ -1,5 +1,4 @@
 use super::*;
-use crate::consts::{PIXI_NATIVE_PACKAGES_YAML, ROSDISTRO_RECIPES_YAML};
 use crate::types::PackageName;
 use std::fmt::Write as _;
 use std::fs;
@@ -167,7 +166,7 @@ fn recipes_listing(packages: &[(&str, Listed)]) -> TempDir {
         match listed {
             Listed::Vendored => write(
                 tmp.path(),
-                &format!("vendor_recipes/{name}/recipe.yaml"),
+                &format!("shared/vendor_recipes/{name}/recipe.yaml"),
                 &format!("package:\n  name: {name}\n  version: 1.0.0\n"),
             ),
             Listed::Rosdistro => write!(
@@ -182,8 +181,12 @@ fn recipes_listing(packages: &[(&str, Listed)]) -> TempDir {
             .unwrap(),
         }
     }
-    write(tmp.path(), ROSDISTRO_RECIPES_YAML, &rosdistro);
-    write(tmp.path(), PIXI_NATIVE_PACKAGES_YAML, &pixi_native);
+    write(
+        tmp.path(),
+        "shared/rosdistro_additional_recipes.yaml",
+        &rosdistro,
+    );
+    write(tmp.path(), "shared/pixi_native_packages.yaml", &pixi_native);
     tmp
 }
 
