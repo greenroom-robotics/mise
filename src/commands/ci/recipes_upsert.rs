@@ -514,6 +514,17 @@ fn listed_in_rosdistro(
         .is_some_and(|text| rosdistro_has_entry(text, package)))
 }
 
+/// Whether the recipes repo already builds `package` from a vendored recipe or
+/// a rosdistro entry, so a release without a pixi.toml has somewhere to land
+/// other than a brand-new pixi-native entry.
+pub(crate) fn has_hand_maintained_recipe(
+    recipes_root: &Path,
+    package: &PackageName,
+) -> color_eyre::eyre::Result<bool> {
+    Ok(vendored_recipe_path(recipes_root, package).is_some()
+        || listed_in_rosdistro(recipes_root, package)?)
+}
+
 /// Decide where a release for `package` lands: the [`classify`]d recipe,
 /// filled in with what this release pins.
 ///
