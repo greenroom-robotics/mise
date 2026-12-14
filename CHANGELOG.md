@@ -1,3 +1,10 @@
+## [9.9.0](https://github.com/greenroom-robotics/mise/compare/mise@9.8.2...mise@9.9.0) (2026-12-14)
+
+
+### Features
+
+* release no-manifest packages listed in rosdistro recipes ([#142](https://github.com/greenroom-robotics/mise/issues/142)) ([85f7227](https://github.com/greenroom-robotics/mise/commit/85f72278c139f9e6593ba9552a8988450d76f970))
+
 ## [9.8.2](https://github.com/greenroom-robotics/mise/compare/mise@9.8.1...mise@9.8.2) (2026-12-11)
 
 
