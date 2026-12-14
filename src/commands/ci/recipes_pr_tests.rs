@@ -84,10 +84,10 @@ fn recipe_action_applies_for_manifest() {
 }
 
 #[test]
-fn recipe_action_applies_for_vendored_with_recipe() {
+fn recipe_action_applies_for_no_manifest_with_recipe() {
     assert_eq!(
         recipe_action(
-            &TargetSource::VendoredOnly {
+            &TargetSource::NoManifest {
                 if_missing: MissingRecipe::Error
             },
             true
@@ -97,10 +97,10 @@ fn recipe_action_applies_for_vendored_with_recipe() {
 }
 
 #[test]
-fn recipe_action_errors_for_vendored_without_recipe_when_explicit() {
+fn recipe_action_errors_for_no_manifest_without_recipe_when_explicit() {
     assert_eq!(
         recipe_action(
-            &TargetSource::VendoredOnly {
+            &TargetSource::NoManifest {
                 if_missing: MissingRecipe::Error
             },
             false
@@ -110,10 +110,10 @@ fn recipe_action_errors_for_vendored_without_recipe_when_explicit() {
 }
 
 #[test]
-fn recipe_action_skips_for_vendored_without_recipe_when_sweeping() {
+fn recipe_action_skips_for_no_manifest_without_recipe_when_sweeping() {
     assert_eq!(
         recipe_action(
-            &TargetSource::VendoredOnly {
+            &TargetSource::NoManifest {
                 if_missing: MissingRecipe::Skip
             },
             false
@@ -253,4 +253,15 @@ fn pr_body_includes_diff_link_when_present() {
     assert!(body.contains("Diff since last release"));
     assert!(body.contains("compare/v1.0.0...v1.1.0"));
     assert!(!pr_body(None, &pkgs(&[])).contains("Diff since last release"));
+}
+
+#[test]
+fn no_manifest_package_with_a_recipe_of_either_kind_applies_and_never_goes_brand_new() {
+    // `has_recipe` is true for a vendored recipe or a rosdistro listing.
+    // Without either, the target must skip or error, never fall to routing.
+    for if_missing in [MissingRecipe::Skip, MissingRecipe::Error] {
+        let source = TargetSource::NoManifest { if_missing };
+        assert_eq!(recipe_action(&source, true), RecipeAction::Apply);
+        assert_ne!(recipe_action(&source, false), RecipeAction::Apply);
+    }
 }

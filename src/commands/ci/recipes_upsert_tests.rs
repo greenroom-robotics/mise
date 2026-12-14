@@ -1013,3 +1013,62 @@ fn classify_reports_a_root_level_layout_as_not_found() {
         "{err}"
     );
 }
+
+#[test]
+fn release_of_root_rosdistro_entry_keeps_the_entry_shape_and_pins_the_tag() {
+    let td = tempfile::TempDir::new().unwrap();
+    let root = td.path();
+    write(
+        root,
+        "shared/rosdistro_additional_recipes.yaml",
+        "navico_radar_vendor:\n  url: https://github.com/example/navico_radar_vendor.git\n  tag: 1.5.2\n  version: 1.5.2\n",
+    );
+    let (path, old_ref) = route_and_apply(
+        root,
+        &pkg("navico_radar_vendor"),
+        &url("https://github.com/example/navico_radar_vendor.git"),
+        &ver("1.6.0"),
+        &sha("3333333333333333333333333333333333333333"),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        path,
+        std::path::Path::new("shared/rosdistro_additional_recipes.yaml")
+    );
+    assert_eq!(old_ref, Some(OldRef::Tag("1.5.2".into())));
+    let out =
+        std::fs::read_to_string(root.join("shared/rosdistro_additional_recipes.yaml")).unwrap();
+    assert_eq!(
+        out,
+        "navico_radar_vendor:\n  url: https://github.com/example/navico_radar_vendor.git\n  tag: navico_radar_vendor@1.6.0\n  version: 1.6.0\n"
+    );
+}
+
+#[test]
+fn hand_maintained_recipe_counts_vendored_and_rosdistro_listings_only() {
+    let td = tempfile::TempDir::new().unwrap();
+    let root = td.path();
+    let name = pkg("foo_pkg");
+    assert!(!has_hand_maintained_recipe(root, &name).unwrap());
+    write(
+        root,
+        "shared/pixi_native_packages.yaml",
+        "rebuild_epoch: 0\n\npackages:\n",
+    );
+    assert!(!has_hand_maintained_recipe(root, &name).unwrap());
+    write(
+        root,
+        "shared/rosdistro_additional_recipes.yaml",
+        "foo_pkg:\n  url: https://github.com/example/foo_pkg.git\n  tag: 0.1.0\n  version: 0.1.0\n",
+    );
+    assert!(has_hand_maintained_recipe(root, &name).unwrap());
+    let other = pkg("bar_pkg");
+    assert!(!has_hand_maintained_recipe(root, &other).unwrap());
+    write(
+        root,
+        "shared/vendor_recipes/bar_pkg/recipe.yaml",
+        "package:\n  version: 1.0.0\n",
+    );
+    assert!(has_hand_maintained_recipe(root, &other).unwrap());
+}

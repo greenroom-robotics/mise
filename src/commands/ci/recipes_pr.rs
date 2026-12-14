@@ -26,7 +26,7 @@ pub struct RecipesPr {
     /// Tagged commit SHA (matches ${nextRelease.gitHead}). Used as source.rev for vendored recipes.
     #[arg(long)]
     pub sha: Sha40,
-    /// In a sweep, a name with no monorepo pixi.toml and no vendored recipe is
+    /// In a sweep, a name with no monorepo pixi.toml, no vendored recipe and no rosdistro entry is
     /// a non-conda package (e.g. a launch/meta package) — skip it instead of
     /// erroring. Omit for explicit single-package releases so a typo fails loudly.
     #[arg(long)]
@@ -70,20 +70,22 @@ pub enum TargetSource {
     /// A pixi.toml declaring the package, in `subdir` of the source repo
     /// (`None` = the repo root).
     Manifest { subdir: Option<String> },
-    /// No pixi.toml: only a vendored recipe can release the package.
-    VendoredOnly { if_missing: MissingRecipe },
+    /// No pixi.toml: only a vendored recipe or an existing rosdistro listing
+    /// can release the package.
+    NoManifest { if_missing: MissingRecipe },
 }
 
 impl TargetSource {
     fn subdir(&self) -> Option<&str> {
         match self {
             Self::Manifest { subdir } => subdir.as_deref(),
-            Self::VendoredOnly { .. } => None,
+            Self::NoManifest { .. } => None,
         }
     }
 }
 
-/// What a [`TargetSource::VendoredOnly`] package with no vendored recipe does.
+/// What a [`TargetSource::NoManifest`] package with no vendored recipe and no
+/// rosdistro listing does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MissingRecipe {
     Skip,
@@ -105,7 +107,7 @@ impl RecipesPr {
         match release_mode(&self.package_dir, self.package.as_ref())? {
             ReleaseMode::VendoredByName(name) => Ok(vec![RecipeTarget {
                 name,
-                source: TargetSource::VendoredOnly {
+                source: TargetSource::NoManifest {
                     if_missing: self.missing_recipe(),
                 },
             }]),
@@ -163,17 +165,19 @@ pub fn publish(
     let mut old_refs: Vec<recipes_upsert::OldRef> = Vec::new();
     for target in &release.targets {
         let name = &target.name;
-        // A vendored-only target with no recipe would otherwise fall
+        // A no-manifest target with no recipe would otherwise fall
         // through routing to a spurious pixi-native entry.
-        let has_recipe = recipes_upsert::vendored_recipe_path(&recipes_root, name).is_some();
+        let has_recipe = recipes_upsert::has_hand_maintained_recipe(&recipes_root, name)?;
         match recipe_action(&target.source, has_recipe) {
             RecipeAction::Skip => {
-                println!("skipping {name}: no monorepo pixi.toml and no vendored recipe");
+                println!(
+                    "skipping {name}: no monorepo pixi.toml and no vendored recipe or rosdistro entry"
+                );
                 continue;
             }
             RecipeAction::Error => color_eyre::eyre::bail!(
-                "package {name} has no monorepo pixi.toml and no vendored recipe \
-                 ({} or its hyphenated form) in {}",
+                "package {name} has no monorepo pixi.toml, no vendored recipe \
+                 ({} or its hyphenated form) and no rosdistro entry in {}",
                 RecipesLayout::vendored_recipe(name.as_str()).display(),
                 args.recipes_repo
             ),
@@ -404,7 +408,7 @@ fn release_mode(
     }
 }
 
-/// Only a vendored-only target with no recipe is special: it is skipped or
+/// Only a no-manifest target with no recipe is special: it is skipped or
 /// fails, as the target says.
 #[derive(Debug, PartialEq, Eq)]
 enum RecipeAction {
@@ -415,7 +419,7 @@ enum RecipeAction {
 
 const fn recipe_action(source: &TargetSource, has_recipe: bool) -> RecipeAction {
     match source {
-        TargetSource::VendoredOnly { if_missing } if !has_recipe => match if_missing {
+        TargetSource::NoManifest { if_missing } if !has_recipe => match if_missing {
             MissingRecipe::Skip => RecipeAction::Skip,
             MissingRecipe::Error => RecipeAction::Error,
         },
