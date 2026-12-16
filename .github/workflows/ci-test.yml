@@ -53,6 +53,11 @@ on:
         required: false
         type: string
         default: packages
+      ignore-outside:
+        description: 'Extra globs, whitespace-separated (space- or newline-separated both work), that a changed file may match without counting as a change outside package-dir and docs/ (which makes changed-only test every package), e.g. `projects/**` or `**/*.md`. Default empty.'
+        required: false
+        type: string
+        default: ""
       report-dir:
         description: Directory to collect JUnit XML test reports into.
         required: false
@@ -186,8 +191,10 @@ jobs:
         shell: bash
         env:
           PACKAGE_DIR: ${{ inputs.package-dir }}
+          IGNORE_OUTSIDE: ${{ inputs.ignore-outside }}
         run: |
           set -euo pipefail
+          set -f
           {
             echo "filters<<__EOF__"
             echo "other:"
@@ -195,6 +202,9 @@ jobs:
             echo "  - '!docs/**'"
             for dir in $PACKAGE_DIR; do
               echo "  - '!$dir/**'"
+            done
+            for glob in $IGNORE_OUTSIDE; do
+              echo "  - '!$glob'"
             done
             echo "__EOF__"
           } >> "$GITHUB_OUTPUT"
