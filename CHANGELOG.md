@@ -1,3 +1,10 @@
+## [9.10.0](https://github.com/greenroom-robotics/mise/compare/mise@9.9.0...mise@9.10.0) (2026-12-16)
+
+
+### Features
+
+* add ignore-outside input to ci-test ([#143](https://github.com/greenroom-robotics/mise/issues/143)) ([7121e67](https://github.com/greenroom-robotics/mise/commit/7121e672bb5f68cdf6c7aebdd7da8fd22bc360de))
+
 ## [9.9.0](https://github.com/greenroom-robotics/mise/compare/mise@9.8.2...mise@9.9.0) (2026-12-14)
 
 
