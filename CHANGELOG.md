@@ -1,3 +1,10 @@
+## [9.11.0](https://github.com/greenroom-robotics/mise/compare/mise@9.10.0...mise@9.11.0) (2026-12-17)
+
+
+### Features
+
+* follow nested path deps for packages in discover ([#144](https://github.com/greenroom-robotics/mise/issues/144)) ([c65c847](https://github.com/greenroom-robotics/mise/commit/c65c847c426a89a231fb49cb2b39bfe19fa27fb6))
+
 ## [9.10.0](https://github.com/greenroom-robotics/mise/compare/mise@9.9.0...mise@9.10.0) (2026-12-16)
 
 
