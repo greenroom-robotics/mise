@@ -25,22 +25,17 @@ manifests with no publishable package but still pixi environments/tasks
 (same convention as a package), so it round-trips through
 `<package-dir>/<name>/pixi.toml` the same way a package does.
 
-# ponytail: package deps only follow single-level `path = "../x"` / `'../x'`
-# sibling deps in a flat layout; deeper paths (`../../x`) and non-flat
-# layouts are ignored. A package's sibling dep is resolved within the
-# package's OWN dir only — one package-dir cannot path-dep into another.
-# Workspace deps are resolved generically instead (see `dep_paths`), because
-# a workspace manifest's path deps routinely point outside its own dir.
+Path deps resolve the same way for packages and workspaces: every `path` dep
+in any `*dependencies` table of the manifest (including `[package.*]`,
+`[target.*]` and `[feature.*]` tables), resolved relative to the manifest dir
+and followed transitively through each dir's own `pixi.toml`. Deps may point
+anywhere in the repo, at any depth.
 """
 
 import json
 import os
-import re
 import sys
 import tomllib
-
-# Matches `path = "../NAME"` and `path = '../NAME'` where NAME has no slash.
-PATH_DEP_RE = re.compile(r"""path\s*=\s*["']\.\./([^/"']+)["']""")
 
 
 def split_dirs(package_dir):
@@ -124,58 +119,36 @@ def discover_dirs(package_dirs, package, include_workspaces=False):
     return dirs
 
 
-def direct_deps(package_dir, name):
-    """Flat single-level sibling names this package path-depends on directly."""
-    manifest = os.path.join(package_dir, name, "pixi.toml")
-    try:
-        text = open(manifest, encoding="utf-8").read()
-    except OSError:
-        return set()
-    return set(PATH_DEP_RE.findall(text))
-
-
-def transitive_deps(package_dir, name):
-    """Forward path-dep closure of `name` (excluding `name` itself), scoped
-    to siblings within `package_dir` — the same dir `name` was found in."""
-    seen = set()
-    stack = list(direct_deps(package_dir, name))
-    while stack:
-        dep = stack.pop()
-        if dep in seen or dep == name:
+def dependency_specs(node):
+    """Every dependency spec in any `*dependencies` table nested under `node`."""
+    for key, value in node.items():
+        if not isinstance(value, dict):
             continue
-        seen.add(dep)
-        stack.extend(direct_deps(package_dir, dep))
-    return seen
+        if key.endswith("dependencies"):
+            yield from value.values()
+        else:
+            yield from dependency_specs(value)
 
 
 def dep_paths(manifest_dir):
     """Repo-relative directories `manifest_dir/pixi.toml` path-depends on
-    directly, parsed generically from `[dependencies]` and every
-    `[feature.*.dependencies]` table, resolved relative to `manifest_dir` —
-    unlike a package's flat single-level sibling convention, these may point
-    anywhere in the repo (e.g. `foo = { path = "../../src/foo" }`)."""
+    directly, resolved relative to `manifest_dir`."""
     data = load_manifest(os.path.join(manifest_dir, "pixi.toml"))
     if data is None:
         return set()
-    tables = [data.get("dependencies", {})]
-    tables.extend(
-        feature.get("dependencies", {}) for feature in data.get("feature", {}).values()
-    )
-    paths = set()
-    for table in tables:
-        for spec in table.values():
-            if isinstance(spec, dict) and "path" in spec:
-                paths.add(os.path.normpath(os.path.join(manifest_dir, spec["path"])))
-    return paths
+    return {
+        os.path.normpath(os.path.join(manifest_dir, spec["path"]))
+        for spec in dependency_specs(data)
+        if isinstance(spec, dict) and "path" in spec
+    }
 
 
-def workspace_transitive_dep_paths(workspace_dir):
-    """Forward path-dep closure of a workspace-only manifest's `path` deps,
-    as repo-relative dirs — arbitrarily deep, and not restricted to
-    `workspace_dir`'s own package-dir. See `dep_paths`."""
-    start = os.path.normpath(workspace_dir)
+def transitive_dep_paths(manifest_dir):
+    """Forward path-dep closure of `manifest_dir`'s `path` deps (excluding
+    `manifest_dir` itself), as repo-relative dirs. See `dep_paths`."""
+    start = os.path.normpath(manifest_dir)
     seen = set()
-    stack = list(dep_paths(workspace_dir))
+    stack = list(dep_paths(manifest_dir))
     while stack:
         dep_dir = stack.pop()
         if dep_dir in seen or dep_dir == start:
@@ -188,15 +161,9 @@ def workspace_transitive_dep_paths(workspace_dir):
 def build_map(dirs):
     lines = []
     for name in sorted(dirs):
-        package_dir = dirs[name]
-        entry_dir = os.path.join(package_dir, name)
-        globs = [f"{package_dir}/{name}/**"]
-        if declares_package(os.path.join(entry_dir, "pixi.toml")):
-            for dep in sorted(transitive_deps(package_dir, name)):
-                globs.append(f"{package_dir}/{dep}/**")
-        else:
-            for dep_dir in sorted(workspace_transitive_dep_paths(entry_dir)):
-                globs.append(f"{dep_dir}/**")
+        entry_dir = os.path.join(dirs[name], name)
+        globs = [f"{entry_dir}/**"]
+        globs.extend(f"{dep_dir}/**" for dep_dir in sorted(transitive_dep_paths(entry_dir)))
         lines.append(f"{name}:")
         lines.extend(f"  - '{g}'" for g in globs)
     return "\n".join(lines)
@@ -234,9 +201,12 @@ def selftest():
             if dep:
                 body += '[dependencies]\n%s = { path = "../%s" }\n' % (dep, dep)
             open(os.path.join(pkgdir, pkg, "pixi.toml"), "w").write(body)
-        assert transitive_deps(pkgdir, "a") == {"b", "c"}, "A must reach B and C"
-        assert transitive_deps(pkgdir, "b") == {"c"}
-        assert transitive_deps(pkgdir, "c") == set()
+        norm = os.path.normpath
+        assert transitive_dep_paths(os.path.join(pkgdir, "a")) == {
+            norm(os.path.join(pkgdir, "b")),
+            norm(os.path.join(pkgdir, "c")),
+        }, "A must reach B and C"
+        assert transitive_dep_paths(os.path.join(pkgdir, "c")) == set()
         assert discover_dirs([pkgdir], "") == {"a": pkgdir, "b": pkgdir, "c": pkgdir}
 
         os.mkdir(os.path.join(pkgdir, "devenv"))
@@ -304,7 +274,7 @@ def selftest():
         open(os.path.join(deep, "pixi.lock"), "w").write("")
         two_up = os.path.normpath(os.path.join(deep, "../../src/mars_bringup"))
         three_up = os.path.normpath(os.path.join(deep, "../../../src/beta_bringup"))
-        got = workspace_transitive_dep_paths(deep)
+        got = transitive_dep_paths(deep)
         assert two_up in got
         assert three_up in got
 
@@ -312,6 +282,33 @@ def selftest():
         assert f"{pkgdir}/deep/**" in m
         assert f"{two_up}/**" in m
         assert f"{three_up}/**" in m
+
+        # A package follows deep `../../x` deps, transitively, through
+        # `[package.*-dependencies]` tables, and ignores a `path = "."` self-dep.
+        libs = os.path.join(root, "libs")
+        projs = os.path.join(root, "projects")
+        os.makedirs(os.path.join(libs, "cli"))
+        os.makedirs(os.path.join(libs, "config"))
+        os.makedirs(os.path.join(projs, "launcher"))
+        open(os.path.join(libs, "config", "pixi.toml"), "w").write('[package]\nname = "config"\n')
+        open(os.path.join(libs, "cli", "pixi.toml"), "w").write(
+            '[package]\nname = "cli"\n'
+            '[package.run-dependencies]\n'
+            'config = { path = "../config" }\n'
+            'cli = { path = "." }\n'
+        )
+        open(os.path.join(projs, "launcher", "pixi.toml"), "w").write(
+            '[package]\nname = "launcher"\n'
+            '[dependencies]\n'
+            'cli = { path = "../../libs/cli" }\n'
+        )
+        assert build_map({"launcher": projs}) == (
+            f"launcher:\n  - '{projs}/launcher/**'\n"
+            f"  - '{libs}/cli/**'\n  - '{libs}/config/**'"
+        )
+        assert build_map({"cli": libs}) == (
+            f"cli:\n  - '{libs}/cli/**'\n  - '{libs}/config/**'"
+        )
 
         m2 = build_map({"a": pkgdir})
         assert m2 == f"a:\n  - '{pkgdir}/a/**'\n  - '{pkgdir}/b/**'\n  - '{pkgdir}/c/**'"

@@ -29,7 +29,7 @@ outputs:
     description: Compact JSON array of discovered package dir-names, unioned across every package-dir given.
     value: ${{ steps.discover.outputs.all }}
   map:
-    description: dorny/paths-filter YAML map — each package's filter is its own dir glob plus the dir globs of every sibling it transitively path-depends on.
+    description: dorny/paths-filter YAML map — each package's filter is its own dir glob plus the dir globs of every dir it transitively path-depends on.
     value: ${{ steps.discover.outputs.map }}
 
 runs:

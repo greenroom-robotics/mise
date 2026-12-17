@@ -20,23 +20,21 @@ package but still have pixi environments/tasks `mise ci test` can install and
 run (paired with `ci-test.yml`'s `build-only` input when there's nothing to
 test, only a lock/build to verify). A workspace's discovered name is its dir
 basename, the same convention a package uses, so it round-trips through
-`<package-dir>/<name>/pixi.toml` either way. A workspace's path deps
-(`[dependencies]` / `[feature.*.dependencies]`) are resolved generically,
-unlike a package's flat single-level sibling convention — they may point
-anywhere in the repo, not just siblings within the same `package-dir` (e.g.
-`app_bringup = { path = "../../app_robot/src/app_bringup" }`), and
-the `map` fanout for that workspace covers those resolved dirs too.
+`<package-dir>/<name>/pixi.toml` either way. Path deps of packages and
+workspaces alike (any `*dependencies` table, including `[package.*]` and
+`[feature.*]`) are resolved relative to the manifest and may point anywhere in
+the repo (e.g. `app_bringup = { path = "../../app_robot/src/app_bringup" }`);
+the `map` fanout covers those resolved dirs too.
 
 `package-dir` accepts one or more directories, whitespace-separated (space or
 newline both work), e.g. `libs` or `libs\nprojects/robot_variants`.
 Packages are unioned across every dir given; a name found under more than one
-dir is an error. A path-dep (`path = "../sibling"`) is only followed within
-the dir the package itself was found in — it never crosses dirs.
+dir is an error.
 
 `all` is a compact JSON array of package dir-names. `map` is a
 `dorny/paths-filter` YAML map where each package's filter is its own dir glob
-plus the dir globs of every sibling it TRANSITIVELY path-depends on (via
-`path = "../sibling"` in its `pixi.toml`), so a change to a leaf retriggers
+plus the dir globs of every dir it TRANSITIVELY path-depends on (via
+`path = "..."` in its `pixi.toml`), so a change to a leaf retriggers
 every consumer whose committed `pixi.lock` transitively pins it.
 
 Requires a full-history checkout beforehand (`fetch-depth: 0`) when the
