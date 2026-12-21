@@ -1,3 +1,10 @@
+## [9.14.0](https://github.com/greenroom-robotics/mise/compare/mise@9.13.1...mise@9.14.0) (2026-12-21)
+
+
+### Features
+
+* colour release output and add a release outcome line ([#148](https://github.com/greenroom-robotics/mise/issues/148)) ([d22b7d0](https://github.com/greenroom-robotics/mise/commit/d22b7d012d841c63897c5e9ab62e203fdc9f46e3))
+
 ## [9.13.1](https://github.com/greenroom-robotics/mise/compare/mise@9.13.0...mise@9.13.1) (2026-12-21)
 
 
