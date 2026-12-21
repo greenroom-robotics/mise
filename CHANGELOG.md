@@ -1,3 +1,10 @@
+## [9.13.1](https://github.com/greenroom-robotics/mise/compare/mise@9.13.0...mise@9.13.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* [sc-none] print test wrapper output on stderr ([#147](https://github.com/greenroom-robotics/mise/issues/147)) ([49f0084](https://github.com/greenroom-robotics/mise/commit/49f0084d411a676f69187f493d8abe24c5473c2c))
+
 ## [9.13.0](https://github.com/greenroom-robotics/mise/compare/mise@9.12.0...mise@9.13.0) (2026-12-21)
 
 

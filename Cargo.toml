@@ -1,6 +1,6 @@
 [package]
 name = "mise"
-version = "9.13.0"
+version = "9.13.1"
 edition = "2024"
 rust-version = "1.100"
 
