@@ -170,12 +170,9 @@ def load_ci_test() -> CiTest:
 
 
 # Streamed live, so a job killed by its timeout still shows how far the hung test got.
-# stderr joins stdout so the log's lines and group markers keep their order.
 def run_streamed(ci_test: CiTest, target: Target) -> Outcome:
     start = time.monotonic()
-    code = subprocess.run(
-        ci_test.command(target), env=ci_test.env, stderr=subprocess.STDOUT
-    ).returncode
+    code = subprocess.run(ci_test.command(target), env=ci_test.env).returncode
     return Outcome(target, code == 0, int(time.monotonic() - start))
 
 

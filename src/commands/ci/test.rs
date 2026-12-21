@@ -98,7 +98,7 @@ impl Test {
     /// Run one `<env>:<task>` against one package inside its own log group,
     /// then report its outcome outside the group so it stays visible when the
     /// group is collapsed.
-    /// Returns the failure label when the job did not exit 0 — the exit code is
+    /// Returns the job title when the job did not exit 0 — the exit code is
     /// the test result, not an error, so a failing job (including one killed by
     /// a signal, which ROS tests do manage) is reported alongside the others by
     /// the caller rather than abandoning the remaining packages.
@@ -114,8 +114,8 @@ impl Test {
             let _group = reporter.group(&title);
             self.run_and_collect(pkg, job)?
         };
-        reporter.outcome(&job_outcome(title, started.elapsed(), job, code));
-        Ok((code != Some(0)).then(|| failure_label(pkg, job)))
+        reporter.outcome(&job_outcome(title.clone(), started.elapsed(), job, code));
+        Ok((code != Some(0)).then_some(title))
     }
 
     fn job_title(&self, pkg: &TestTarget, job: &Job) -> String {
@@ -162,10 +162,6 @@ impl Test {
             Err(e) => eprintln!("failed to collect reports: {e:#}"),
         }
     }
-}
-
-fn failure_label(pkg: &TestTarget, job: &Job) -> String {
-    format!("{} [{}:{}]", pkg.dir().display(), job.env, job.task)
 }
 
 fn job_outcome(label: String, elapsed: Duration, job: &Job, code: Option<i32>) -> Outcome {

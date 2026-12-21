@@ -18,8 +18,10 @@
 
 use std::ffi::OsStr;
 use std::fmt::Display;
+use std::io::stderr;
+use std::os::fd::AsFd;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use color_eyre::eyre::WrapErr;
 
@@ -122,8 +124,19 @@ fn quote_stderr(stderr: &str) -> String {
     trimmed
 }
 
-/// Run `prog` with `args`, inheriting this process's stdout/stderr so
-/// subprocess output is visible in real time. Bails on non-zero exit.
+/// Point the child's stdout at this process's stderr, so everything shown to
+/// the reader travels one stream and keeps its order.
+fn stdout_to_stderr(cmd: &mut Command) -> color_eyre::eyre::Result<()> {
+    let dup = stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .wrap_err("duplicate stderr for the child's stdout")?;
+    cmd.stdout(Stdio::from(dup));
+    Ok(())
+}
+
+/// Run `prog` with `args`, streaming its output in real time to this
+/// process's stderr (stdout is redirected there too). Bails on non-zero exit.
 pub fn run(prog: &str, args: &[impl AsRef<OsStr>]) -> color_eyre::eyre::Result<()> {
     run_inner(prog, args, None)
 }
@@ -138,6 +151,7 @@ fn run_inner(
     cwd: Option<&Path>,
 ) -> color_eyre::eyre::Result<()> {
     let (mut cmd, label) = build(prog, args, cwd, Announce::Visible);
+    stdout_to_stderr(&mut cmd)?;
     let status = cmd.status().with_context(|| format!("spawn `{label}`"))?;
     if !status.success() {
         color_eyre::eyre::bail!("{}", failure_message(&label, status, cwd));
@@ -249,7 +263,8 @@ pub fn capture_in(
     }
 }
 
-/// Run `prog` and return its exit code, inheriting stdout/stderr.
+/// Run `prog` and return its exit code, streaming its output to this
+/// process's stderr as [`run`] does.
 ///
 /// For the commands whose *code* is the answer rather than an error — `git diff
 /// --quiet` reports "no difference" as 0 and "difference" as 1, and both are
@@ -277,6 +292,7 @@ fn status_code_inner(
     cwd: Option<&Path>,
 ) -> color_eyre::eyre::Result<Option<i32>> {
     let (mut cmd, label) = build(prog, args, cwd, Announce::Visible);
+    stdout_to_stderr(&mut cmd)?;
     let status = cmd.status().with_context(|| format!("spawn `{label}`"))?;
     Ok(status.code())
 }

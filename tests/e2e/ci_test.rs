@@ -84,7 +84,7 @@ fn github_actions_gets_one_group_per_job_and_an_annotation_for_the_failure() {
             "::endgroup::",
             "\u{2718} packages/solo \u{b7} default:nope",
             "::error title=packages/solo \u{b7} default%3Anope::default:nope exited with code 3",
-            "tests failed for: packages/solo [default:nope]",
+            "tests failed for: packages/solo \u{b7} default:nope",
         ],
     );
     assert_eq!(stderr.matches("::group::").count(), 2, "{stderr}");
@@ -130,4 +130,41 @@ fn build_only_jobs_are_marked_in_their_group_title() {
         .stderr(predicates::str::contains(
             "::group::packages/solo \u{b7} default:test (build-only)",
         ));
+}
+
+#[test]
+fn a_childs_stdout_lands_on_stderr_inside_its_group() {
+    let e2e = E2e::new();
+    let src = e2e.path().join("source");
+    write_file(
+        &src,
+        "packages/solo/pixi.toml",
+        &package_pixi_toml("solo", ""),
+    );
+    e2e.script(Shim::Pixi, "echo child-stdout-line\n");
+
+    let out = e2e
+        .mise()
+        .current_dir(&src)
+        .env("GITHUB_ACTIONS", "true")
+        .args(["ci", "test", "--no-locked", "--package-dir", "packages"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_appear_in_order(
+        &stderr,
+        &[
+            "::group::packages/solo \u{b7} default:test\n",
+            "child-stdout-line\n",
+            "::endgroup::",
+        ],
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
