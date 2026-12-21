@@ -171,16 +171,13 @@ def load_ci_test() -> CiTest:
 
 # Streamed live, so a job killed by its timeout still shows how far the hung test got.
 def run_streamed(ci_test: CiTest, target: Target) -> Outcome:
-    emit(f"::group::mise ci test: {target.label}")
     start = time.monotonic()
     code = subprocess.run(ci_test.command(target), env=ci_test.env).returncode
-    outcome = Outcome(target, code == 0, int(time.monotonic() - start))
-    emit(f"::endgroup::\n{target.label}: {outcome.result} ({outcome.duration})")
-    return outcome
+    return Outcome(target, code == 0, int(time.monotonic() - start))
 
 
 # Targets running side by side would interleave line by line, so each one's
-# output is held and printed as one group when it finishes.
+# output is held and printed in one piece when it finishes.
 def run_buffered(ci_test: CiTest, target: Target) -> Outcome:
     emit(f"started: {target.label}")
     start = time.monotonic()
@@ -192,18 +189,8 @@ def run_buffered(ci_test: CiTest, target: Target) -> Outcome:
         encoding="utf-8",
         errors="replace",
     )
-    outcome = Outcome(target, proc.returncode == 0, int(time.monotonic() - start))
-    emit(
-        "\n".join(
-            [
-                f"::group::mise ci test: {target.label}",
-                proc.stdout.rstrip("\n"),
-                "::endgroup::",
-                f"{target.label}: {outcome.result} ({outcome.duration})",
-            ]
-        )
-    )
-    return outcome
+    emit(proc.stdout.rstrip("\n"))
+    return Outcome(target, proc.returncode == 0, int(time.monotonic() - start))
 
 
 def run_all(ci_test: CiTest, targets: tuple[Target, ...], concurrency: int) -> list[Outcome]:
@@ -230,9 +217,8 @@ def report(outcomes: list[Outcome]) -> None:
     table = summary_table(outcomes)
     emit(table)
     append_step_summary(table)
-    failures = [o.target.label for o in outcomes if not o.passed]
-    if failures:
-        fail(f"failed packages: {' '.join(failures)}")
+    if not all(o.passed for o in outcomes):
+        sys.exit(1)
 
 
 def main() -> None:

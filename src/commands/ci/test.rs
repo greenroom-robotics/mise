@@ -1,9 +1,12 @@
 use crate::manifest::TestTarget;
+use crate::output::{Outcome, Reporter};
 use crate::version_file::VersionFiles;
 use clap::Args;
 use color_eyre::eyre::{ContextCompat, WrapErr};
 use std::ffi::OsStr;
+use std::io::Stderr;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Args, Debug)]
 pub struct Test {
@@ -79,10 +82,11 @@ impl Test {
             color_eyre::eyre::bail!("no packages found under {}", self.package_dir.display());
         }
         resolve_version_files(&pkgs)?;
+        let mut reporter = Reporter::stderr();
         let failed: Vec<String> = pkgs
             .iter()
             .flat_map(|pkg| jobs.iter().map(move |job| (pkg, job)))
-            .map(|(pkg, job)| self.run_job(pkg, job))
+            .map(|(pkg, job)| self.run_job(&mut reporter, pkg, job))
             .filter_map(Result::transpose)
             .collect::<color_eyre::eyre::Result<_>>()?;
         if !failed.is_empty() {
@@ -91,20 +95,46 @@ impl Test {
         Ok(())
     }
 
-    /// Run one `<env>:<task>` against one package and collect its `JUnit` XML.
+    /// Run one `<env>:<task>` against one package inside its own log group,
+    /// then report its outcome outside the group so it stays visible when the
+    /// group is collapsed.
     /// Returns the failure label when the job did not exit 0 — the exit code is
     /// the test result, not an error, so a failing job (including one killed by
     /// a signal, which ROS tests do manage) is reported alongside the others by
     /// the caller rather than abandoning the remaining packages.
-    fn run_job(&self, pkg: &TestTarget, job: &Job) -> color_eyre::eyre::Result<Option<String>> {
-        let pkg_dir = pkg.dir();
-        println!(
-            "==> mise ci test :: {} [{}:{}]{}",
-            pkg_dir.display(),
+    fn run_job(
+        &self,
+        reporter: &mut Reporter<Stderr>,
+        pkg: &TestTarget,
+        job: &Job,
+    ) -> color_eyre::eyre::Result<Option<String>> {
+        let title = self.job_title(pkg, job);
+        let started = Instant::now();
+        let code = {
+            let _group = reporter.group(&title);
+            self.run_and_collect(pkg, job)?
+        };
+        reporter.outcome(&job_outcome(title, started.elapsed(), job, code));
+        Ok((code != Some(0)).then(|| failure_label(pkg, job)))
+    }
+
+    fn job_title(&self, pkg: &TestTarget, job: &Job) -> String {
+        format!(
+            "{} \u{b7} {}:{}{}",
+            pkg.dir().display(),
             job.env,
             job.task,
             if self.build_only { " (build-only)" } else { "" }
-        );
+        )
+    }
+
+    /// Run the job's pixi command and collect its reports, returning pixi's
+    /// exit code.
+    fn run_and_collect(
+        &self,
+        pkg: &TestTarget,
+        job: &Job,
+    ) -> color_eyre::eyre::Result<Option<i32>> {
         let mut argv: Vec<&OsStr> =
             vec![OsStr::new(if self.build_only { "install" } else { "run" })];
         if self.locked {
@@ -121,15 +151,36 @@ impl Test {
         }
         let code = crate::process::status_code("pixi", &argv)?;
         // Collected regardless of pass/fail so failing-test XML is captured too.
-        match collect_reports(pkg_dir, &self.report_dir, &job.env) {
-            Ok(0) => eprintln!("    no JUnit XML found under {}/build", pkg_dir.display()),
-            Ok(n) => println!(
-                "    collected {n} report(s) into {}",
-                self.report_dir.display()
-            ),
-            Err(e) => eprintln!("    failed to collect reports: {e:#}"),
+        self.report_collection(pkg.dir(), &job.env);
+        Ok(code)
+    }
+
+    fn report_collection(&self, pkg_dir: &Path, env: &str) {
+        match collect_reports(pkg_dir, &self.report_dir, env) {
+            Ok(0) => eprintln!("no JUnit XML found under {}/build", pkg_dir.display()),
+            Ok(n) => eprintln!("collected {n} report(s) into {}", self.report_dir.display()),
+            Err(e) => eprintln!("failed to collect reports: {e:#}"),
         }
-        Ok((code != Some(0)).then(|| format!("{} [{}:{}]", pkg_dir.display(), job.env, job.task)))
+    }
+}
+
+fn failure_label(pkg: &TestTarget, job: &Job) -> String {
+    format!("{} [{}:{}]", pkg.dir().display(), job.env, job.task)
+}
+
+fn job_outcome(label: String, elapsed: Duration, job: &Job, code: Option<i32>) -> Outcome {
+    match code {
+        Some(0) => Outcome::Pass { label, elapsed },
+        Some(n) => Outcome::Fail {
+            message: format!("{}:{} exited with code {n}", job.env, job.task),
+            label,
+            elapsed,
+        },
+        None => Outcome::Fail {
+            message: format!("{}:{} was killed by a signal", job.env, job.task),
+            label,
+            elapsed,
+        },
     }
 }
 

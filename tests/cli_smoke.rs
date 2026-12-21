@@ -177,10 +177,9 @@ fn ci_test_discovers_fixture_package() {
         .arg(&fixture)
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("mise ci test :: ") && stdout.contains("foo"),
-        "expected discovery banner in stdout. stdout={stdout} stderr={stderr}"
+        stderr.contains("foo") && stderr.contains("default:test"),
+        "expected the job title in stderr. stderr={stderr}"
     );
 }
