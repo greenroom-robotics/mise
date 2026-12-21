@@ -138,19 +138,30 @@ fn stdout_to_stderr(cmd: &mut Command) -> color_eyre::eyre::Result<()> {
 /// Run `prog` with `args`, streaming its output in real time to this
 /// process's stderr (stdout is redirected there too). Bails on non-zero exit.
 pub fn run(prog: &str, args: &[impl AsRef<OsStr>]) -> color_eyre::eyre::Result<()> {
-    run_inner(prog, args, None)
+    run_inner(prog, args, None, &[])
+}
+
+/// [`run`] with extra environment variables set for the child.
+pub fn run_with_env(
+    prog: &str,
+    args: &[impl AsRef<OsStr>],
+    env: &[(&str, &str)],
+) -> color_eyre::eyre::Result<()> {
+    run_inner(prog, args, None, env)
 }
 
 pub fn run_in(cwd: &Path, prog: &str, args: &[impl AsRef<OsStr>]) -> color_eyre::eyre::Result<()> {
-    run_inner(prog, args, Some(cwd))
+    run_inner(prog, args, Some(cwd), &[])
 }
 
 fn run_inner(
     prog: &str,
     args: &[impl AsRef<OsStr>],
     cwd: Option<&Path>,
+    env: &[(&str, &str)],
 ) -> color_eyre::eyre::Result<()> {
     let (mut cmd, label) = build(prog, args, cwd, Announce::Visible);
+    cmd.envs(env.iter().copied());
     stdout_to_stderr(&mut cmd)?;
     let status = cmd.status().with_context(|| format!("spawn `{label}`"))?;
     if !status.success() {

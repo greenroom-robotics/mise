@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::release_plan::{Pending, Recorded, ReleasePlan, VerifiedPlan};
 use super::verify_siblings::clone_recipes_repo;
 use crate::manifest::Package;
+use crate::output::Sink;
 use crate::types::{PackageName, ReleaseTag, Version};
 use crate::version_file::{BumpPlan, VersionFiles};
 
@@ -131,6 +132,17 @@ fn msr_ordering_deps(
     name: &PackageName,
 ) -> BTreeSet<PackageName> {
     graph.path_deps.get(name).cloned().unwrap_or_default()
+}
+
+/// Runs semantic-release, forcing its colour on when the log can show it:
+/// its colour library otherwise switches off because stdout is not a terminal.
+fn run_semantic_release(argv: &[String]) -> color_eyre::eyre::Result<()> {
+    let env: &[(&str, &str)] = if Sink::detect().color() {
+        &[("FORCE_COLOR", "1")]
+    } else {
+        &[]
+    };
+    crate::process::run_with_env("npx", argv, env)
 }
 
 /// `npx` argv for the release. Multi-package mode adds `--deps.release=inherit`:
@@ -335,7 +347,7 @@ impl Release {
                 AssetBase::WorkingDir,
             )?;
             std::fs::write(".releaserc", releaserc)?;
-            return crate::process::run("npx", &argv);
+            return run_semantic_release(&argv);
         }
 
         let graph = crate::commands::ci::siblings::analyze(&pkgs);
@@ -365,7 +377,7 @@ impl Release {
             },
             AssetBase::PackageDir,
         )?;
-        crate::process::run("npx", &argv)
+        run_semantic_release(&argv)
     }
 
     fn write_releasercs(
@@ -400,7 +412,7 @@ impl Release {
         )?;
         let mut dry_argv = argv.to_vec();
         dry_argv.push("--dry-run".to_string());
-        crate::process::run("npx", &dry_argv)?;
+        run_semantic_release(&dry_argv)?;
         Ok(record_dir)
     }
 

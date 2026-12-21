@@ -4,7 +4,8 @@
 //! releases.
 
 use crate::harness::{
-    E2e, Shim, assert_appear_in_order, assert_golden, normalize_path, package_pixi_toml, write_file,
+    E2e, Shim, actions_group, assert_appear_in_order, assert_golden, normalize_path,
+    package_pixi_toml, write_file,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -608,7 +609,7 @@ fn bump_pixi_groups_its_bumped_lines_on_stderr_under_github_actions() {
     assert_appear_in_order(
         &String::from_utf8_lossy(&out.stderr),
         &[
-            "::group::bump \u{b7} solo \u{2192} 1.1.0\n",
+            &format!("{}\n", actions_group("bump \u{b7} solo \u{2192} 1.1.0")),
             "Bumped ",
             "pixi.toml",
             "to version 1.1.0\n",
@@ -616,4 +617,57 @@ fn bump_pixi_groups_its_bumped_lines_on_stderr_under_github_actions() {
         ],
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+}
+
+/// Runs a single-package release with the `npx` shim recording the
+/// `FORCE_COLOR` it was given; returns that record.
+fn force_color_seen_by_semantic_release(env: &[(&str, &str)]) -> String {
+    let e2e = E2e::new();
+    let record = e2e.path().join("force_color");
+    e2e.script(
+        Shim::Npx,
+        &format!("echo \"${{FORCE_COLOR-unset}}\" > {}\n", record.display()),
+    );
+    let src = e2e.path().join("source");
+    fs::create_dir_all(&src).unwrap();
+    write_file(&src, "pixi.toml", &package_pixi_toml("solo", ""));
+
+    let mut cmd = e2e.mise();
+    cmd.current_dir(&src)
+        .args(["ci", "release", "--package-dir", src.to_str().unwrap()]);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    cmd.assert().success();
+
+    fs::read_to_string(record).unwrap().trim().to_string()
+}
+
+#[test]
+fn semantic_release_is_forced_to_colour_under_github_actions() {
+    assert_eq!(
+        force_color_seen_by_semantic_release(&[("GITHUB_ACTIONS", "true")]),
+        "1"
+    );
+}
+
+#[test]
+fn semantic_release_is_forced_to_colour_on_a_forced_colour_terminal() {
+    assert_eq!(
+        force_color_seen_by_semantic_release(&[("CLICOLOR_FORCE", "1")]),
+        "1"
+    );
+}
+
+#[test]
+fn semantic_release_colour_is_left_alone_when_the_log_is_plain() {
+    assert_eq!(force_color_seen_by_semantic_release(&[]), "unset");
+}
+
+#[test]
+fn no_color_keeps_semantic_release_plain() {
+    assert_eq!(
+        force_color_seen_by_semantic_release(&[("CLICOLOR_FORCE", "1"), ("NO_COLOR", "1")]),
+        "unset"
+    );
 }

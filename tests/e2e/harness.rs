@@ -356,6 +356,11 @@ pub fn flag_value<'a>(call: &'a [String], flag: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
+/// The Actions line that opens a log group titled `title`, heading style included.
+pub fn actions_group(title: &str) -> String {
+    format!("::group::\x1b[1m\x1b[36m{title}\x1b[0m")
+}
+
 /// Panics unless every needle occurs in `haystack`, each after the previous.
 pub fn assert_appear_in_order(haystack: &str, needles: &[&str]) {
     needles.iter().fold(haystack, |rest, needle| {

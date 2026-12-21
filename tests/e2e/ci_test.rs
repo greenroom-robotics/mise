@@ -1,6 +1,8 @@
 //! `mise ci test` refusals that come before any pixi command runs.
 
-use crate::harness::{E2e, Shim, assert_appear_in_order, package_pixi_toml, write_file};
+use crate::harness::{
+    E2e, Shim, actions_group, assert_appear_in_order, package_pixi_toml, write_file,
+};
 
 #[test]
 fn a_missing_listed_version_file_fails_before_any_pixi_command() {
@@ -69,10 +71,10 @@ fn github_actions_gets_one_group_per_job_and_an_annotation_for_the_failure() {
     assert_appear_in_order(
         &stderr,
         &[
-            "::group::packages/solo \u{b7} default:test\n",
+            &format!("{}\n", actions_group("packages/solo \u{b7} default:test")),
             "::endgroup::",
             "\u{2714} packages/solo \u{b7} default:test",
-            "::group::packages/solo \u{b7} default:nope\n",
+            &format!("{}\n", actions_group("packages/solo \u{b7} default:nope")),
             "::endgroup::",
             "\u{2718} packages/solo \u{b7} default:nope",
             "::error title=packages/solo \u{b7} default%3Anope::default:nope exited with code 3",
@@ -119,9 +121,9 @@ fn build_only_jobs_are_marked_in_their_group_title() {
         ])
         .assert()
         .success()
-        .stderr(predicates::str::contains(
-            "::group::packages/solo \u{b7} default:test (build-only)",
-        ));
+        .stderr(predicates::str::contains(actions_group(
+            "packages/solo \u{b7} default:test (build-only)",
+        )));
 }
 
 #[test]
@@ -149,7 +151,7 @@ fn a_childs_stdout_lands_on_stderr_inside_its_group() {
     assert_appear_in_order(
         &stderr,
         &[
-            "::group::packages/solo \u{b7} default:test\n",
+            &format!("{}\n", actions_group("packages/solo \u{b7} default:test")),
             "child-stdout-line\n",
             "::endgroup::",
         ],
