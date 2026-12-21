@@ -1,3 +1,10 @@
+## [9.13.0](https://github.com/greenroom-robotics/mise/compare/mise@9.12.0...mise@9.13.0) (2026-12-21)
+
+
+### Features
+
+* group and announce release output in recipes-pr and bump-pixi ([#146](https://github.com/greenroom-robotics/mise/issues/146)) ([2031ff4](https://github.com/greenroom-robotics/mise/commit/2031ff4dc47817e60e32b8ae9bc65c5d2d28e65b))
+
 ## [9.12.0](https://github.com/greenroom-robotics/mise/compare/mise@9.11.0...mise@9.12.0) (2026-12-21)
 
 
