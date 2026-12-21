@@ -1,6 +1,6 @@
 //! `mise ci test` refusals that come before any pixi command runs.
 
-use crate::harness::{E2e, Shim, package_pixi_toml, write_file};
+use crate::harness::{E2e, Shim, assert_appear_in_order, package_pixi_toml, write_file};
 
 #[test]
 fn a_missing_listed_version_file_fails_before_any_pixi_command() {
@@ -57,14 +57,6 @@ fn run_passing_and_failing_job(e2e: &E2e, src: &std::path::Path, env: &[(&str, &
     }
     let out = cmd.assert().failure().get_output().clone();
     String::from_utf8_lossy(&out.stderr).into_owned()
-}
-
-fn assert_appear_in_order(haystack: &str, needles: &[&str]) {
-    needles.iter().fold(haystack, |rest, needle| {
-        rest.split_once(needle)
-            .unwrap_or_else(|| panic!("{needle:?} missing or out of order in:\n{haystack}"))
-            .1
-    });
 }
 
 #[test]

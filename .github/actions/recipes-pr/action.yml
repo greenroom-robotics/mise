@@ -102,7 +102,6 @@ runs:
           fi
           ver="${tag#*@}"
           sha="$(git rev-list -n1 "$tag")"
-          echo "::group::conda recipe PR for ${label}@${ver} (${sha})"
           pixi run --manifest-path "$MISE_MANIFEST" mise ci recipes-pr \
             --version="$ver" \
             --recipes-repo="$RECIPES_REPO" \
@@ -111,7 +110,6 @@ runs:
             --sha="$sha" \
             "${lfs_args[@]+"${lfs_args[@]}"}" \
             ${EXTRA_RECIPES_PR_ARGS:-}
-          echo "::endgroup::"
           published=$((published+1))
         }
 

@@ -3,7 +3,9 @@
 //! hands to (multi-)semantic-release. `npx` is a shim, so nothing actually
 //! releases.
 
-use crate::harness::{E2e, Shim, assert_golden, normalize_path, package_pixi_toml, write_file};
+use crate::harness::{
+    E2e, Shim, assert_appear_in_order, assert_golden, normalize_path, package_pixi_toml, write_file,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -585,4 +587,33 @@ fn make_recipes_repo(e2e: &E2e, files: &[(&str, &str)]) {
     }
     e2e.git_init_commit(&seed, "seed recipes repo");
     e2e.git_redirect(RECIPES_URL, &seed);
+}
+
+#[test]
+fn bump_pixi_groups_its_bumped_lines_on_stderr_under_github_actions() {
+    let e2e = E2e::new();
+    let src = e2e.path().join("source");
+    write_file(&src, "pixi.toml", &package_pixi_toml("solo", ""));
+
+    let out = e2e
+        .mise()
+        .current_dir(&src)
+        .env("GITHUB_ACTIONS", "true")
+        .args(["ci", "bump-pixi", "--version=1.1.0"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+
+    assert_appear_in_order(
+        &String::from_utf8_lossy(&out.stderr),
+        &[
+            "::group::bump \u{b7} solo \u{2192} 1.1.0\n",
+            "Bumped ",
+            "pixi.toml",
+            "to version 1.1.0\n",
+            "::endgroup::\n",
+        ],
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
 }

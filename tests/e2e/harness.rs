@@ -355,3 +355,12 @@ pub fn flag_value<'a>(call: &'a [String], flag: &str) -> Option<&'a str> {
         .nth(1)
         .map(String::as_str)
 }
+
+/// Panics unless every needle occurs in `haystack`, each after the previous.
+pub fn assert_appear_in_order(haystack: &str, needles: &[&str]) {
+    needles.iter().fold(haystack, |rest, needle| {
+        rest.split_once(needle)
+            .unwrap_or_else(|| panic!("{needle:?} missing or out of order in:\n{haystack}"))
+            .1
+    });
+}

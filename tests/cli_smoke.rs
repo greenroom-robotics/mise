@@ -120,18 +120,18 @@ fn ci_bump_pixi_prints_the_version_each_file_got() {
         .output()
         .unwrap();
     assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("pixi.toml to version 2.0.0-rc.1"),
-        "{stdout}"
+        stderr.contains("pixi.toml to version 2.0.0-rc.1"),
+        "{stderr}"
     );
     assert!(
-        stdout.contains("pyproject.toml to version 2.0.0rc1"),
-        "{stdout}"
+        stderr.contains("pyproject.toml to version 2.0.0rc1"),
+        "{stderr}"
     );
     assert!(
-        stdout.contains("package.xml to version 2.0.0\n"),
-        "{stdout}"
+        stderr.contains("package.xml to version 2.0.0\n"),
+        "{stderr}"
     );
 }
 
