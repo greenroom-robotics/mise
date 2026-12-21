@@ -68,13 +68,13 @@ class CiTest:
         return [self.mise, "ci", "test", *target.selector, *self.flags]
 
 
-STDOUT = threading.Lock()
+OUTPUT = threading.Lock()
 
 
 def emit(text: str) -> None:
-    with STDOUT:
-        sys.stdout.write(text + "\n")
-        sys.stdout.flush()
+    with OUTPUT:
+        sys.stderr.write(text + "\n")
+        sys.stderr.flush()
 
 
 def fail(message: str) -> NoReturn:
