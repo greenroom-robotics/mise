@@ -2,12 +2,14 @@ use clap::Args;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
+use std::io::Stderr;
 use std::path::{Path, PathBuf};
 
 use super::recipes_layout::RecipesLayout;
 use crate::consts::{ORIGIN, PIXI_TOML, RECIPES_REPO};
 use crate::gh::{self, PrRef};
 use crate::git;
+use crate::output::Reporter;
 use crate::process;
 use crate::types::{GithubRepoUrl, PackageName, Sha40, Version};
 
@@ -57,6 +59,42 @@ pub struct RecipesRelease {
     pub targets: Vec<RecipeTarget>,
 }
 
+/// Past this many packages a group title names the count instead.
+const MAX_TITLED_PACKAGES: usize = 3;
+
+impl RecipesRelease {
+    /// `a@1.2.3, b@1.2.3`.
+    fn summary(&self) -> String {
+        self.targets
+            .iter()
+            .map(|t| format!("{}@{}", t.name, self.version))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn group_title(&self) -> String {
+        if self.targets.len() > MAX_TITLED_PACKAGES {
+            return format!(
+                "recipes PR \u{b7} {} packages@{}",
+                self.targets.len(),
+                self.version
+            );
+        }
+        format!("recipes PR \u{b7} {}", self.summary())
+    }
+}
+
+/// How a run of [`publish`] ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Published {
+    /// Every target was skipped or already pinned; nothing was pushed.
+    NothingToPublish,
+    /// The recipes were already pinned and no PR carried them to update.
+    AlreadyUpToDate { title: String },
+    /// A PR carries the release; `url` is `None` when it could not be read.
+    PrOpened { url: Option<String> },
+}
+
 /// One package to pin in the recipes repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeTarget {
@@ -100,7 +138,7 @@ impl RecipesPr {
             version: self.version,
             sha: self.sha,
         };
-        publish(&cwd, &self.recipes, &release)
+        publish(&mut Reporter::stderr(), &cwd, &self.recipes, &release)
     }
 
     fn targets(&self, cwd: &Path) -> color_eyre::eyre::Result<Vec<RecipeTarget>> {
@@ -128,11 +166,43 @@ impl RecipesPr {
 
 /// Pins every target of `release` on the rolling recipes PR of the source
 /// repo checked out at `cwd`.
+///
+/// The work is one log group; the result is announced after it closes, so it
+/// stays visible when the group is collapsed.
 pub fn publish(
+    reporter: &mut Reporter<Stderr>,
     cwd: &Path,
     args: &RecipesArgs,
     release: &RecipesRelease,
 ) -> color_eyre::eyre::Result<()> {
+    let published = {
+        let _group = reporter.group(&release.group_title());
+        pin_release(cwd, args, release)?
+    };
+    announce(reporter, release, &published);
+    Ok(())
+}
+
+fn announce(reporter: &mut Reporter<Stderr>, release: &RecipesRelease, published: &Published) {
+    match published {
+        Published::NothingToPublish => {
+            tracing::info!("no recipe changes to publish; nothing to do");
+        }
+        Published::AlreadyUpToDate { title } => {
+            tracing::info!("recipe for {title} already up to date; nothing to publish");
+        }
+        Published::PrOpened { url: Some(url) } => {
+            reporter.notice("released", &format!("{} \u{2192} {url}", release.summary()));
+        }
+        Published::PrOpened { url: None } => reporter.notice("released", &release.summary()),
+    }
+}
+
+fn pin_release(
+    cwd: &Path,
+    args: &RecipesArgs,
+    release: &RecipesRelease,
+) -> color_eyre::eyre::Result<Published> {
     use crate::commands::ci::recipes_upsert;
 
     let src_url = GithubRepoUrl::parse_remote(&git::remote_url(cwd, ORIGIN)?)?;
@@ -170,7 +240,7 @@ pub fn publish(
         let has_recipe = recipes_upsert::has_hand_maintained_recipe(&recipes_root, name)?;
         match recipe_action(&target.source, has_recipe) {
             RecipeAction::Skip => {
-                println!(
+                tracing::info!(
                     "skipping {name}: no monorepo pixi.toml and no vendored recipe or rosdistro entry"
                 );
                 continue;
@@ -200,8 +270,7 @@ pub fn publish(
     }
 
     if changed.is_empty() {
-        println!("no recipe changes to publish; nothing to do");
-        return Ok(());
+        return Ok(Published::NothingToPublish);
     }
 
     let add_args: Vec<&OsStr> = std::iter::once(OsStr::new("add"))
@@ -211,8 +280,7 @@ pub fn publish(
     let title = release_title(src_short, &released, &label);
     match classify_noop(git::nothing_staged(&recipes_root)?, pr_open) {
         NoopOutcome::EarlyReturn => {
-            println!("recipe for {title} already up to date; nothing to publish");
-            return Ok(());
+            return Ok(Published::AlreadyUpToDate { title });
         }
         NoopOutcome::SkipCommitKeepPush => {
             tracing::info!("recipe for {title} already up to date; skipping commit");
@@ -230,7 +298,7 @@ pub fn publish(
         &released,
     );
 
-    publish_pr(pr, pr_open, &title, &body)
+    publish_pr(pr, pr_open, &title, &body).map(|url| Published::PrOpened { url })
 }
 
 fn checkout_release_branch(
@@ -255,10 +323,10 @@ fn publish_pr(
     pr_open: bool,
     title: &str,
     body: &str,
-) -> color_eyre::eyre::Result<()> {
+) -> color_eyre::eyre::Result<Option<String>> {
     if pr_open {
         gh::pr::edit(pr, title, body)?;
-        println!(
+        tracing::info!(
             "PR already exists for {}; branch, title and body updated.",
             pr.branch()
         );
@@ -270,12 +338,12 @@ fn publish_pr(
 
     // Best-effort: a missing URL or no $GITHUB_STEP_SUMMARY (local run)
     // must not fail the release.
-    if let Some(url) = gh::pr::view_url(pr) {
-        println!("recipes PR: {url}");
+    let url = gh::pr::view_url(pr);
+    if let Some(url) = &url {
         gh::summary::append(&format!("### Recipes PR\n\n[{title}]({url})\n"));
     }
 
-    Ok(())
+    Ok(url)
 }
 
 /// Discovered packages, each with the subdir from the source-repo root to its

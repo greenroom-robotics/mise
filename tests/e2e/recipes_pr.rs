@@ -10,7 +10,9 @@
 //! resulting YAML byte-compared against a golden — format preservation is the
 //! contract.
 
-use crate::harness::{E2e, Shim, assert_golden, flag_value, package_pixi_toml, write_file};
+use crate::harness::{
+    E2e, Shim, assert_appear_in_order, assert_golden, flag_value, package_pixi_toml, write_file,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -107,6 +109,35 @@ fn run_recipes_pr(
         ])
         .args(extra_args);
     cmd.assert()
+}
+
+/// `mise ci recipes-pr` at 2.0.0 under GitHub Actions; returns what it wrote to stderr.
+fn recipes_pr_log_in_actions(e2e: &E2e, cwd: &Path, extra_args: &[&str]) -> String {
+    respond_gh_defaults(e2e);
+    let out = e2e
+        .mise()
+        .env("GITHUB_TOKEN", TOKEN)
+        .env("GITHUB_ACTIONS", "true")
+        .current_dir(cwd)
+        .args([
+            "ci",
+            "recipes-pr",
+            "--version",
+            "2.0.0",
+            "--sha",
+            RELEASE_SHA,
+        ])
+        .args(extra_args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 /// Default gh responses: no open PR; empty-success create/edit/merge; a PR URL
@@ -536,4 +567,85 @@ fn tolerant_sweep_skips_package_with_no_manifest_and_no_recipe() {
         !branches.contains("release/"),
         "no release branch expected: {branches}"
     );
+}
+
+const PIXI_PKG_RECIPES: &str = "packages:\n  - name: pixi_pkg\n    url: https://github.com/greenroom-robotics/pixi_pkg\n    ref: main\n";
+
+#[test]
+fn github_actions_wraps_the_work_in_one_group_and_announces_the_release_after_it() {
+    let e2e = E2e::new();
+    make_recipes_remote(
+        &e2e,
+        &[("shared/pixi_native_packages.yaml", PIXI_PKG_RECIPES)],
+    );
+    let src = make_source_repo(&e2e, "pixi_pkg");
+
+    let stderr = recipes_pr_log_in_actions(&e2e, &src, &["--package-dir", src.to_str().unwrap()]);
+
+    assert_appear_in_order(
+        &stderr,
+        &[
+            "::group::recipes PR \u{b7} pixi_pkg@2.0.0\n",
+            "git clone",
+            "gh pr create",
+            "::endgroup::\n",
+            &format!(
+                "::notice title=released::pixi_pkg@2.0.0 \u{2192} https://github.com/{RECIPES_REPO}/pull/7"
+            ),
+        ],
+    );
+    assert_eq!(stderr.matches("::group::").count(), 1, "{stderr}");
+}
+
+#[test]
+fn github_actions_titles_a_multi_package_group_with_every_name() {
+    let e2e = E2e::new();
+    make_recipes_remote(
+        &e2e,
+        &[("shared/pixi_native_packages.yaml", PIXI_NATIVE_BASE)],
+    );
+    let src = make_monorepo_source(
+        &e2e,
+        "https://github.com/greenroom-robotics/mono.git",
+        &["alpha", "beta"],
+    );
+
+    let stderr = recipes_pr_log_in_actions(&e2e, &src, &["--package-dir", "packages"]);
+
+    assert!(
+        stderr.contains("::group::recipes PR \u{b7} alpha@2.0.0, beta@2.0.0\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("::notice title=released::alpha@2.0.0, beta@2.0.0 \u{2192} "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn github_actions_says_so_without_an_annotation_when_the_recipe_is_already_pinned() {
+    let e2e = E2e::new();
+    let remote = make_recipes_remote(
+        &e2e,
+        &[("shared/pixi_native_packages.yaml", PIXI_PKG_RECIPES)],
+    );
+    let src = make_source_repo(&e2e, "pixi_pkg");
+    let args = ["--package-dir", src.to_str().unwrap()];
+    recipes_pr_log_in_actions(&e2e, &src, &args);
+    e2e.git(
+        &remote,
+        &["update-ref", "refs/heads/main", "release/pixi_pkg"],
+    );
+
+    let stderr = recipes_pr_log_in_actions(&e2e, &src, &args);
+
+    assert_appear_in_order(
+        &stderr,
+        &[
+            "::group::recipes PR \u{b7} pixi_pkg@2.0.0\n",
+            "::endgroup::\n",
+            "already up to date; nothing to publish",
+        ],
+    );
+    assert!(!stderr.contains("::notice"), "{stderr}");
 }

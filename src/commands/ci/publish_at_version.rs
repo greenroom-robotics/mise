@@ -11,6 +11,7 @@ use crate::consts::{DEFAULT_BRANCH, ORIGIN, PIXI_TOML};
 use crate::gh;
 use crate::git::{self, MergeTree, Tree, Worktree};
 use crate::manifest::{Manifest, Package};
+use crate::output::Reporter;
 use crate::types::{PackageName, ReleaseTag, Sha40, Version};
 use crate::version_file::{BumpPlan, VersionFiles};
 
@@ -52,7 +53,12 @@ impl PublishAtVersion {
         if self.no_recipes_pr {
             return Ok(());
         }
-        recipes_pr::publish(&repo, &self.recipes, &released.into_recipes_release())
+        recipes_pr::publish(
+            &mut Reporter::stderr(),
+            &repo,
+            &self.recipes,
+            &released.into_recipes_release(),
+        )
     }
 
     fn release(&self, repo: &Path) -> Result<Released> {
