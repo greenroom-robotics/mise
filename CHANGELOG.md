@@ -1,3 +1,10 @@
+## [9.12.0](https://github.com/greenroom-robotics/mise/compare/mise@9.11.0...mise@9.12.0) (2026-12-21)
+
+
+### Features
+
+* [sc-none] group and colour mise ci test output ([#145](https://github.com/greenroom-robotics/mise/issues/145)) ([cca1b2d](https://github.com/greenroom-robotics/mise/commit/cca1b2d4c9ecc877d4bd1668190cc13f61b4987d))
+
 ## [9.11.0](https://github.com/greenroom-robotics/mise/compare/mise@9.10.0...mise@9.11.0) (2026-12-17)
 
 
