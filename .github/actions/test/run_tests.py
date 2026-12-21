@@ -185,7 +185,7 @@ def run_buffered(ci_test: CiTest, target: Target) -> Outcome:
         ci_test.command(target),
         env=ci_test.env,
         stdout=subprocess.PIPE,
-        stderr=subprocess.OUTPUT,
+        stderr=subprocess.STDOUT,
         encoding="utf-8",
         errors="replace",
     )
