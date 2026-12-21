@@ -3,6 +3,7 @@ use super::*;
 const GREEN: &str = "\x1b[32m";
 const RED: &str = "\x1b[31m";
 const RESET: &str = "\x1b[0m";
+const HEADING: &str = "\x1b[1m\x1b[36m";
 
 fn render(sink: Sink, f: impl FnOnce(&mut Reporter<&mut Vec<u8>>)) -> String {
     let mut buf = Vec::new();
@@ -77,8 +78,9 @@ fn actions_group_wraps_content_in_workflow_commands() {
         let mut g = r.group("suite");
         g.outcome(&pass("alpha"));
     });
-    let expected =
-        format!("::group::suite\n{GREEN}✔ alpha{RESET} \x1b[2m(1.2s)\x1b[0m\n::endgroup::\n");
+    let expected = format!(
+        "::group::{HEADING}suite{RESET}\n{GREEN}✔ alpha{RESET} \x1b[2m(1.2s)\x1b[0m\n::endgroup::\n"
+    );
     assert_eq!(out, expected);
 }
 
@@ -122,7 +124,10 @@ fn group_closes_even_when_the_scope_unwinds_early() {
     let out = render(Sink::GithubActions, |r| {
         let _g = r.group("suite");
     });
-    assert_eq!(out, "::group::suite\n::endgroup::\n");
+    assert_eq!(
+        out,
+        format!("::group::{HEADING}suite{RESET}\n::endgroup::\n")
+    );
 }
 
 #[test]
@@ -141,5 +146,8 @@ fn newline_in_group_title_cannot_inject_a_command() {
     let out = render(Sink::GithubActions, |r| {
         drop(r.group("x\n::error::pwned"));
     });
-    assert_eq!(out, "::group::x%0A::error::pwned\n::endgroup::\n");
+    assert_eq!(
+        out,
+        format!("::group::{HEADING}x%0A::error::pwned{RESET}\n::endgroup::\n")
+    );
 }

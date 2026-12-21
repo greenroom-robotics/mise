@@ -155,7 +155,11 @@ impl<W: Write> Reporter<W> {
 
     fn emit_group_open(&mut self, title: &str) {
         match self.sink {
-            Sink::GithubActions => self.line(&format!("::group::{}", escape_data(title))),
+            Sink::GithubActions => {
+                let h = self.palette().heading;
+                let title = escape_data(title);
+                self.line(&format!("::group::{h}{title}{h:#}"));
+            }
             Sink::Terminal { .. } => {
                 let h = self.palette().heading;
                 self.line(&format!("{h}{title}{h:#}"));

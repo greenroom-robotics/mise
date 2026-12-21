@@ -4,12 +4,13 @@ use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::io::Stderr;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::recipes_layout::RecipesLayout;
 use crate::consts::{ORIGIN, PIXI_TOML, RECIPES_REPO};
 use crate::gh::{self, PrRef};
 use crate::git;
-use crate::output::Reporter;
+use crate::output::{Outcome, Reporter};
 use crate::process;
 use crate::types::{GithubRepoUrl, PackageName, Sha40, Version};
 
@@ -175,15 +176,21 @@ pub fn publish(
     args: &RecipesArgs,
     release: &RecipesRelease,
 ) -> color_eyre::eyre::Result<()> {
+    let started = Instant::now();
     let published = {
         let _group = reporter.group(&release.group_title());
         pin_release(cwd, args, release)?
     };
-    announce(reporter, release, &published);
+    announce(reporter, release, &published, started.elapsed());
     Ok(())
 }
 
-fn announce(reporter: &mut Reporter<Stderr>, release: &RecipesRelease, published: &Published) {
+fn announce(
+    reporter: &mut Reporter<Stderr>,
+    release: &RecipesRelease,
+    published: &Published,
+    elapsed: Duration,
+) {
     match published {
         Published::NothingToPublish => {
             tracing::info!("no recipe changes to publish; nothing to do");
@@ -192,9 +199,20 @@ fn announce(reporter: &mut Reporter<Stderr>, release: &RecipesRelease, published
             tracing::info!("recipe for {title} already up to date; nothing to publish");
         }
         Published::PrOpened { url: Some(url) } => {
-            reporter.notice("released", &format!("{} \u{2192} {url}", release.summary()));
+            let released = format!("{} \u{2192} {url}", release.summary());
+            reporter.outcome(&Outcome::Pass {
+                label: released.clone(),
+                elapsed,
+            });
+            reporter.notice("released", &released);
         }
-        Published::PrOpened { url: None } => reporter.notice("released", &release.summary()),
+        Published::PrOpened { url: None } => {
+            reporter.outcome(&Outcome::Pass {
+                label: release.summary(),
+                elapsed,
+            });
+            reporter.notice("released", &release.summary());
+        }
     }
 }
 

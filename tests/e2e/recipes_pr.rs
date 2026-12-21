@@ -11,7 +11,8 @@
 //! contract.
 
 use crate::harness::{
-    E2e, Shim, assert_appear_in_order, assert_golden, flag_value, package_pixi_toml, write_file,
+    E2e, Shim, actions_group, assert_appear_in_order, assert_golden, flag_value, package_pixi_toml,
+    write_file,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -585,16 +586,21 @@ fn github_actions_wraps_the_work_in_one_group_and_announces_the_release_after_it
     assert_appear_in_order(
         &stderr,
         &[
-            "::group::recipes PR \u{b7} pixi_pkg@2.0.0\n",
+            &format!("{}\n", actions_group("recipes PR \u{b7} pixi_pkg@2.0.0")),
             "git clone",
             "gh pr create",
             "::endgroup::\n",
+            &format!("\u{2714} pixi_pkg@2.0.0 \u{2192} https://github.com/{RECIPES_REPO}/pull/7"),
             &format!(
                 "::notice title=released::pixi_pkg@2.0.0 \u{2192} https://github.com/{RECIPES_REPO}/pull/7"
             ),
         ],
     );
     assert_eq!(stderr.matches("::group::").count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("\u{1b}[32m\u{2714} pixi_pkg@2.0.0 \u{2192} "),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -613,7 +619,10 @@ fn github_actions_titles_a_multi_package_group_with_every_name() {
     let stderr = recipes_pr_log_in_actions(&e2e, &src, &["--package-dir", "packages"]);
 
     assert!(
-        stderr.contains("::group::recipes PR \u{b7} alpha@2.0.0, beta@2.0.0\n"),
+        stderr.contains(&format!(
+            "{}\n",
+            actions_group("recipes PR \u{b7} alpha@2.0.0, beta@2.0.0")
+        )),
         "{stderr}"
     );
     assert!(
@@ -642,10 +651,11 @@ fn github_actions_says_so_without_an_annotation_when_the_recipe_is_already_pinne
     assert_appear_in_order(
         &stderr,
         &[
-            "::group::recipes PR \u{b7} pixi_pkg@2.0.0\n",
+            &format!("{}\n", actions_group("recipes PR \u{b7} pixi_pkg@2.0.0")),
             "::endgroup::\n",
             "already up to date; nothing to publish",
         ],
     );
     assert!(!stderr.contains("::notice"), "{stderr}");
+    assert!(!stderr.contains("\u{2714}"), "{stderr}");
 }
