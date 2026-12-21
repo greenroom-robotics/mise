@@ -68,13 +68,13 @@ class CiTest:
         return [self.mise, "ci", "test", *target.selector, *self.flags]
 
 
-STDOUT = threading.Lock()
+OUTPUT = threading.Lock()
 
 
 def emit(text: str) -> None:
-    with STDOUT:
-        sys.stdout.write(text + "\n")
-        sys.stdout.flush()
+    with OUTPUT:
+        sys.stderr.write(text + "\n")
+        sys.stderr.flush()
 
 
 def fail(message: str) -> NoReturn:
@@ -185,7 +185,7 @@ def run_buffered(ci_test: CiTest, target: Target) -> Outcome:
         ci_test.command(target),
         env=ci_test.env,
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stderr=subprocess.OUTPUT,
         encoding="utf-8",
         errors="replace",
     )
