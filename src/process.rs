@@ -18,12 +18,14 @@
 
 use std::ffi::OsStr;
 use std::fmt::Display;
+use std::io::stderr;
+use std::os::fd::AsFd;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use color_eyre::eyre::WrapErr;
 
-use crate::secret;
+use crate::{logging, secret};
 
 /// How much of a failed command's stderr is quoted back in the error. Long
 /// enough for a git/gh/pixi diagnostic, short enough not to bury the message.
@@ -71,14 +73,35 @@ fn label(prog: &str, args: &[impl AsRef<OsStr>]) -> String {
     secret::scrub(&s)
 }
 
-fn build(prog: &str, args: &[impl AsRef<OsStr>], cwd: Option<&Path>) -> (Command, String) {
+/// Whether a command's label is announced at info level or kept for debugging.
+/// Lookups whose result is consumed by the program (`git rev-parse`,
+/// `git config --get`) are noise to a reader of the log.
+#[derive(Clone, Copy)]
+enum Announce {
+    Visible,
+    Debug,
+}
+
+fn log_label(label: &str, announce: Announce) {
+    match announce {
+        Announce::Visible => tracing::info!(target: logging::PROCESS_TARGET, "{label}"),
+        Announce::Debug => tracing::debug!(target: logging::PROCESS_TARGET, "{label}"),
+    }
+}
+
+fn build(
+    prog: &str,
+    args: &[impl AsRef<OsStr>],
+    cwd: Option<&Path>,
+    announce: Announce,
+) -> (Command, String) {
     let mut cmd = Command::new(prog);
     cmd.args(args.iter().map(AsRef::as_ref));
     if let Some(d) = cwd {
         cmd.current_dir(d);
     }
     let label = label(prog, args);
-    tracing::info!(target: "mise::process", "{label}");
+    log_label(&label, announce);
     (cmd, label)
 }
 
@@ -101,8 +124,19 @@ fn quote_stderr(stderr: &str) -> String {
     trimmed
 }
 
-/// Run `prog` with `args`, inheriting this process's stdout/stderr so
-/// subprocess output is visible in real time. Bails on non-zero exit.
+/// Point the child's stdout at this process's stderr, so everything shown to
+/// the reader travels one stream and keeps its order.
+fn stdout_to_stderr(cmd: &mut Command) -> color_eyre::eyre::Result<()> {
+    let dup = stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .wrap_err("duplicate stderr for the child's stdout")?;
+    cmd.stdout(Stdio::from(dup));
+    Ok(())
+}
+
+/// Run `prog` with `args`, streaming its output in real time to this
+/// process's stderr (stdout is redirected there too). Bails on non-zero exit.
 pub fn run(prog: &str, args: &[impl AsRef<OsStr>]) -> color_eyre::eyre::Result<()> {
     run_inner(prog, args, None)
 }
@@ -116,7 +150,8 @@ fn run_inner(
     args: &[impl AsRef<OsStr>],
     cwd: Option<&Path>,
 ) -> color_eyre::eyre::Result<()> {
-    let (mut cmd, label) = build(prog, args, cwd);
+    let (mut cmd, label) = build(prog, args, cwd, Announce::Visible);
+    stdout_to_stderr(&mut cmd)?;
     let status = cmd.status().with_context(|| format!("spawn `{label}`"))?;
     if !status.success() {
         color_eyre::eyre::bail!("{}", failure_message(&label, status, cwd));
@@ -164,7 +199,7 @@ impl Captured {
 ///   *file contents* (`git show <rev>:<path>`), where a trailing newline is
 ///   part of the value. Callers wanting a single-line answer trim it.
 pub fn capture_probe(prog: &str, args: &[impl AsRef<OsStr>]) -> color_eyre::eyre::Result<Captured> {
-    capture_inner(prog, args, None)
+    capture_inner(prog, args, None, Announce::Debug)
 }
 
 pub fn capture_probe_in(
@@ -172,20 +207,21 @@ pub fn capture_probe_in(
     prog: &str,
     args: &[impl AsRef<OsStr>],
 ) -> color_eyre::eyre::Result<Captured> {
-    capture_inner(prog, args, Some(cwd))
+    capture_inner(prog, args, Some(cwd), Announce::Debug)
 }
 
 fn capture_inner(
     prog: &str,
     args: &[impl AsRef<OsStr>],
     cwd: Option<&Path>,
+    announce: Announce,
 ) -> color_eyre::eyre::Result<Captured> {
-    let (mut cmd, label) = build(prog, args, cwd);
+    let (mut cmd, label) = build(prog, args, cwd, announce);
     let out = cmd.output().with_context(|| format!("spawn `{label}`"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         tracing::debug!(
-            target: "mise::process",
+            target: logging::PROCESS_FAILURE_TARGET,
             "{}: {}",
             failure_message(&label, out.status, cwd),
             quote_stderr(&stderr),
@@ -212,7 +248,7 @@ pub fn capture_in(
     prog: &str,
     args: &[impl AsRef<OsStr>],
 ) -> color_eyre::eyre::Result<String> {
-    match capture_probe_in(cwd, prog, args)? {
+    match capture_inner(prog, args, Some(cwd), Announce::Visible)? {
         Captured::Output(stdout) => Ok(stdout),
         Captured::Failed { code, stderr, .. } => {
             let status = code.map_or_else(|| "a signal".to_string(), |c| format!("code {c}"));
@@ -227,7 +263,8 @@ pub fn capture_in(
     }
 }
 
-/// Run `prog` and return its exit code, inheriting stdout/stderr.
+/// Run `prog` and return its exit code, streaming its output to this
+/// process's stderr as [`run`] does.
 ///
 /// For the commands whose *code* is the answer rather than an error — `git diff
 /// --quiet` reports "no difference" as 0 and "difference" as 1, and both are
@@ -254,7 +291,8 @@ fn status_code_inner(
     args: &[impl AsRef<OsStr>],
     cwd: Option<&Path>,
 ) -> color_eyre::eyre::Result<Option<i32>> {
-    let (mut cmd, label) = build(prog, args, cwd);
+    let (mut cmd, label) = build(prog, args, cwd, Announce::Visible);
+    stdout_to_stderr(&mut cmd)?;
     let status = cmd.status().with_context(|| format!("spawn `{label}`"))?;
     Ok(status.code())
 }
